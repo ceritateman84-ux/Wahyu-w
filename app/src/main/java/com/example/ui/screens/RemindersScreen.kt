@@ -235,12 +235,12 @@ private fun AddReminderDialog(
     onConfirm: (judul: String, deskripsi: String, triggerAtMillis: Long, waktuLabel: String) -> Unit
 ) {
     val tomorrowCal = remember {
-        Calendar.getInstance().apply {
+        val local = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
-            set(Calendar.HOUR_OF_DAY, 9)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        }
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
         }
     }
 
@@ -291,7 +291,7 @@ private fun AddReminderDialog(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text("Tanggal", style = MaterialTheme.typography.labelSmall)
-                            Text(DateUtils.formatDateDisplay(selectedDateMillis), style = MaterialTheme.typography.bodyMedium)
+                            Text(DateUtils.formatDateDisplayUtc(selectedDateMillis), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -324,8 +324,13 @@ private fun AddReminderDialog(
                         errorMsg = "Judul agenda wajib diisi."
                         return@Button
                     }
-                    val dateCal = Calendar.getInstance(TimeZone.getDefault()).apply {
+                    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
                         timeInMillis = selectedDateMillis
+                    }
+                    val dateCal = Calendar.getInstance(TimeZone.getDefault()).apply {
+                        set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                        set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                        set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
                         set(Calendar.HOUR_OF_DAY, selectedHour)
                         set(Calendar.MINUTE, selectedMinute)
                         set(Calendar.SECOND, 0)

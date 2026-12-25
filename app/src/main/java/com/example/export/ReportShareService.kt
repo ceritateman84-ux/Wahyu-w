@@ -127,13 +127,15 @@ object ReportShareService {
         val totalLines = bodyLayout.lineCount
         val pageCanvasData = mutableListOf<Triple<Int, Int, Boolean>>() // startLine, endLine, isFirst
 
+        val firstPageHeaderExtra = titleLayout.height + 10f + (metaLayout.height + 18f) + 16f + 18f
+
         while (lineIdx < totalLines || pageNum == 1) {
             val isFirst = pageNum == 1
             var availableHeight = CONTENT_BOTTOM - CONTENT_TOP
             if (isFirst) {
-                availableHeight -= (titleLayout.height + 10f + metaLayout.height + 28f)
+                availableHeight -= firstPageHeaderExtra
             }
-            val startY = bodyLayout.getLineTop(lineIdx)
+            val startY = if (lineIdx < totalLines) bodyLayout.getLineTop(lineIdx) else 0
             var endLine = lineIdx
             while (endLine < totalLines && (bodyLayout.getLineBottom(endLine) - startY) <= availableHeight) {
                 endLine++
@@ -158,9 +160,15 @@ object ReportShareService {
             drawWatermark(canvas, watermarkText, watermarkPaint)
 
             // Header
-            canvas.drawText(firma.uppercase(), MARGIN_H, HEADER_Y, headerPaint)
             val rightLabel = "Legal Assistant v7.0 • by.wahyu"
             val rightWidth = headerPaint.measureText(rightLabel)
+            val maxFirmaWidth = (PAGE_WIDTH - MARGIN_H * 2) - rightWidth - 16f
+            var firmHeader = firma.uppercase()
+            if (headerPaint.measureText(firmHeader) > maxFirmaWidth && maxFirmaWidth > 0f) {
+                val count = headerPaint.breakText(firmHeader, true, maxFirmaWidth - 12f, null)
+                firmHeader = firmHeader.take(count).trimEnd() + "…"
+            }
+            canvas.drawText(firmHeader, MARGIN_H, HEADER_Y, headerPaint)
             canvas.drawText(rightLabel, PAGE_WIDTH - MARGIN_H - rightWidth, HEADER_Y, headerPaint)
             canvas.drawLine(MARGIN_H, HEADER_Y + 8f, PAGE_WIDTH - MARGIN_H, HEADER_Y + 8f, rulePaint)
 
@@ -190,13 +198,15 @@ object ReportShareService {
             }
 
             // Body slice
-            val sliceTop = bodyLayout.getLineTop(startLine)
-            val sliceBottom = bodyLayout.getLineBottom(endLine - 1)
-            canvas.save()
-            canvas.clipRect(MARGIN_H, y, PAGE_WIDTH - MARGIN_H, y + (sliceBottom - sliceTop))
-            canvas.translate(MARGIN_H, y - sliceTop)
-            bodyLayout.draw(canvas)
-            canvas.restore()
+            if (endLine > startLine && startLine < totalLines) {
+                val sliceTop = bodyLayout.getLineTop(startLine)
+                val sliceBottom = bodyLayout.getLineBottom(endLine - 1)
+                canvas.save()
+                canvas.clipRect(MARGIN_H, y, PAGE_WIDTH - MARGIN_H, y + (sliceBottom - sliceTop))
+                canvas.translate(MARGIN_H, y - sliceTop)
+                bodyLayout.draw(canvas)
+                canvas.restore()
+            }
 
             // Footer
             canvas.drawLine(MARGIN_H, 800f, PAGE_WIDTH - MARGIN_H, 800f, rulePaint)
@@ -263,7 +273,10 @@ object ReportShareService {
             putExtra(Intent.EXTRA_TEXT, "$judul — dibuat dengan Legal Assistant v7.0 (by.wahyu)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Bagikan Laporan PDF"))
+        val chooser = Intent.createChooser(shareIntent, "Bagikan Laporan PDF").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 
     fun shareReportPdf(context: Context, report: LegalReportEntity, firma: String): Result<Unit> =
@@ -300,6 +313,9 @@ object ReportShareService {
             putExtra(Intent.EXTRA_SUBJECT, judul)
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(intent, "Bagikan Laporan Teks"))
+        val chooser = Intent.createChooser(intent, "Bagikan Laporan Teks").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 }

@@ -47,7 +47,13 @@ enum class MainTab(val label: String) {
 sealed interface SubScreen {
     data class CreateReport(val reportTypeId: String, val initialPraktisi: String) : SubScreen
     data class ReportDetail(val reportId: Long) : SubScreen
-    data class ReportVersions(val reportId: Long, val reportJudul: String) : SubScreen
+    data class ReportVersions(
+        val reportId: Long,
+        val reportJudul: String,
+        val praktisi: String,
+        val klien: String? = null,
+        val nomorPerkara: String? = null
+    ) : SubScreen
     data object BatchReport : SubScreen
     data object BatchProgress : SubScreen
     data object Reminders : SubScreen
@@ -521,13 +527,19 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun shareVersionPdf(reportJudul: String, version: ReportVersionEntity) {
+    fun shareVersionPdf(
+        reportJudul: String,
+        praktisi: String,
+        klien: String?,
+        nomorPerkara: String?,
+        version: ReportVersionEntity
+    ) {
         val result = ReportShareService.exportAndSharePdf(
             context = getApplication(),
             judul = "$reportJudul v${version.versi}",
-            praktisi = "advokat",
-            klien = null,
-            nomorPerkara = null,
+            praktisi = praktisi,
+            klien = klien,
+            nomorPerkara = nomorPerkara,
             tanggal = version.createdAt,
             versi = version.versi,
             konten = version.konten,

@@ -118,7 +118,10 @@ object BackupService {
             putExtra(Intent.EXTRA_SUBJECT, "Backup Legal Assistant by.wahyu ($fileName)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Ekspor Backup JSON"))
+        val chooser = Intent.createChooser(shareIntent, "Ekspor Backup JSON").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
         fileName
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -177,7 +178,15 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                             onBack = { viewModel.popScreen() },
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onOpenVersions = {
-                                viewModel.pushScreen(SubScreen.ReportVersions(it.id, it.judul))
+                                viewModel.pushScreen(
+                                    SubScreen.ReportVersions(
+                                        reportId = it.id,
+                                        reportJudul = it.judul,
+                                        praktisi = it.praktisi,
+                                        klien = it.klien,
+                                        nomorPerkara = it.nomorPerkara
+                                    )
+                                )
                             },
                             onSharePdf = { viewModel.shareReportPdf(it) },
                             onShareText = { viewModel.shareReportText(it) },
@@ -197,7 +206,13 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                             versions = versions,
                             onBack = { viewModel.popScreen() },
                             onExportPdf = { version ->
-                                viewModel.shareVersionPdf(topScreen.reportJudul, version)
+                                viewModel.shareVersionPdf(
+                                    reportJudul = topScreen.reportJudul,
+                                    praktisi = topScreen.praktisi,
+                                    klien = topScreen.klien,
+                                    nomorPerkara = topScreen.nomorPerkara,
+                                    version = version
+                                )
                             }
                         )
                     }
@@ -280,6 +295,7 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                         .padding(bottom = 24.dp)
                 )
             }
@@ -390,7 +406,15 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                                         viewModel.pushScreen(SubScreen.ReportDetail(report.id))
                                     },
                                     onOpenVersions = { report ->
-                                        viewModel.pushScreen(SubScreen.ReportVersions(report.id, report.judul))
+                                        viewModel.pushScreen(
+                                            SubScreen.ReportVersions(
+                                                reportId = report.id,
+                                                reportJudul = report.judul,
+                                                praktisi = report.praktisi,
+                                                klien = report.klien,
+                                                nomorPerkara = report.nomorPerkara
+                                            )
+                                        )
                                     },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                                     onSharePdf = { viewModel.shareReportPdf(it) },

@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,11 +78,13 @@ fun SettingsScreen(
 ) {
     var showFirmDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var showPromptSheet by remember { mutableStateOf(openPromptSheetInitially) }
+    var showPromptSheet by remember { mutableStateOf(false) }
 
-    if (openPromptSheetInitially && !showPromptSheet) {
-        showPromptSheet = true
-        onPromptSheetConsumed()
+    LaunchedEffect(openPromptSheetInitially) {
+        if (openPromptSheetInitially) {
+            showPromptSheet = true
+            onPromptSheetConsumed()
+        }
     }
 
     LazyColumn(
