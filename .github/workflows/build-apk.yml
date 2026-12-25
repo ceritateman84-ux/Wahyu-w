@@ -46,33 +46,64 @@ jobs:
           fi
 
       - name: Verify Firebase config
+        id: firebase_check
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          if [ ! -f app/google-services.json ] && [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
+            echo "Copied root google-services.json into app/google-services.json."
+          fi
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          fi
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing! Push app/google-services.json to this repo or add it as a GitHub Secret named GOOGLE_SERVICES_JSON so Firebase AI, Google Sign-In, and Cloud Sync work."
-            exit 1
-          fi
-          if ! grep -q "com.aistudio.legalassist.whyrkj" app/google-services.json; then
-            echo "::error::app/google-services.json does not contain package com.aistudio.legalassist.whyrkj."
-            exit 1
-          fi
-          echo "Firebase google-services.json verified."
 
-      - name: Build Debug APK
+          if [ -f app/google-services.json ]; then
+            if grep -q "com.aistudio.legalassist.whyrkj" app/google-services.json; then
+              echo "firebase_ready=true" >> "$GITHUB_OUTPUT"
+              echo "Firebase google-services.json verified (package matches)."
+            else
+              echo "firebase_ready=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::app/google-services.json found, but package com.aistudio.legalassist.whyrkj is missing. Building offline APK."
+            fi
+          else
+            echo "firebase_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::app/google-services.json is missing! Building APK in OFFLINE mode (10,000 templates, PDF, Room, Reminders active). To enable Firebase AI & optional Google Sync in GitHub APK builds, add app/google-services.json to this repo or set GitHub Secret GOOGLE_SERVICES_JSON."
+          fi
+
+      - name: Build Debug APK & Run Unit Tests
         run: |
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            ./gradlew assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
           else
-            gradle assembleDebug --no-daemon --stacktrace
+            gradle assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
           fi
 
       - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk && sha256sum app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          ls -lh "$APK_PATH"
+          SHA=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "SHA256=$SHA"
+          {
+            echo "## Legal Assistant v7.0 (by.wahyu) Build Summary"
+            echo "- **APK SHA-256:** \`$SHA\`"
+            echo "- **Offline Engine:** 10.000 template, Kamus, Yurisprudensi, Room DB, PDF & Pengingat — AKTIF"
+            if [ "${{ steps.firebase_check.outputs.firebase_ready }}" = "true" ] && \
+               [ -f app/build/generated/res/processDebugGoogleServices/values/values.xml ] && \
+               grep -q "google_app_id" app/build/generated/res/processDebugGoogleServices/values/values.xml; then
+              echo "- **Firebase AI & Google Sync (Opsional):** AKTIF ✅"
+            else
+              echo "- **Firebase AI & Google Sync (Opsional):** NONAKTIF ⚠️ (tambahkan \`app/google-services.json\` atau GitHub Secret \`GOOGLE_SERVICES_JSON\`)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
