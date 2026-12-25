@@ -1,0 +1,6 @@
+{
+  "name": "Legal Assistant",
+  "description": "Aplikasi praktisi hukum offline-first oleh by.wahyu: laporan hukum AI, batch report, versi laporan, prompt kustom, pengingat sidang, kamus hukum, yurisprudensi, dan ekspor PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

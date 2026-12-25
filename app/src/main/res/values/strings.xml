@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Legal Assistant</string>
+    <string name="brand_author">by.wahyu</string>
+    <string name="app_version_label">v7.0.0</string>
+    <string name="app_tagline">Asisten Praktisi Hukum Offline-First</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_reports">Laporan</string>
+    <string name="nav_reference">Referensi</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="pdf_disclaimer">Dokumen ini dihasilkan oleh Legal Assistant v7.0 (by.wahyu) dan wajib diverifikasi oleh praktisi hukum. Segala keputusan hukum tetap berada pada praktisi.</string>
+    <string name="notification_channel_name">Pengingat Sidang</string>
+    <string name="notification_channel_desc">Pengingat otomatis jadwal sidang pengadilan dan tenggat hukum</string>
+    <string name="error_field_required">Wajib diisi</string>
+    <string name="cd_hero_banner">Ilustrasi perpustakaan hukum Legal Assistant</string>
+    <string name="cd_empty_state">Ilustrasi kosong dokumen hukum</string>
+    <string name="cd_back">Kembali</string>
+</resources>
