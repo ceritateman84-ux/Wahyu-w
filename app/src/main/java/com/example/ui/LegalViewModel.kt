@@ -23,6 +23,7 @@ import com.example.export.ReportShareService
 import com.example.notifications.NotificationHelper
 import com.example.util.DateUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "LegalViewModel"
 
@@ -139,6 +141,10 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
+    private var activeGenJob: Job? = null
+    private var activeBatchJob: Job? = null
+    private val notifCounter = AtomicInteger((System.currentTimeMillis() % 100_000L).toInt())
+
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
         _backStack.value = emptyList()
@@ -154,6 +160,12 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
     fun popScreen() {
         val current = _backStack.value
         if (current.isNotEmpty()) {
+            val popped = current.last()
+            if (popped is SubScreen.CreateReport && activeGenJob?.isActive == true) {
+                activeGenJob?.cancel()
+                activeGenJob = null
+                _aiGenState.value = AiGenState.Idle
+            }
             _backStack.value = current.dropLast(1)
             if (_aiGenState.value !is AiGenState.Loading) {
                 _aiGenState.value = AiGenState.Idle
@@ -202,7 +214,8 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         praktisi: String,
         selectedPromptId: Long?
     ) {
-        viewModelScope.launch {
+        activeGenJob?.cancel()
+        activeGenJob = viewModelScope.launch {
             _aiGenState.value = AiGenState.Loading("Menyusun ${type.nama} dengan AI...")
             try {
                 val customPrompt = if (selectedPromptId != null) {
@@ -320,7 +333,8 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         _batchFinished.value = false
         pushScreen(SubScreen.BatchProgress)
 
-        viewModelScope.launch {
+        activeBatchJob?.cancel()
+        activeBatchJob = viewModelScope.launch {
             val mutable = initial.toMutableList()
             for (i in mutable.indices) {
                 val item = mutable[i]
@@ -435,7 +449,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
     fun addReminder(judul: String, deskripsi: String, triggerAtMillis: Long, waktuLabel: String) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            val notifId = ((System.currentTimeMillis() / 1000L) % 100_000L).toInt().coerceAtLeast(1)
+            val notifId = notifCounter.incrementAndGet().let { if (it <= 0) 1 else it }
             val scheduled = NotificationHelper.scheduleReminder(
                 context = ctx,
                 notificationId = notifId,
@@ -553,13 +567,17 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareReportText(report: LegalReportEntity) {
-        ReportShareService.shareText(
+        val result = ReportShareService.shareText(
             context = getApplication(),
             judul = report.judul,
             praktisi = report.praktisi,
             konten = report.konten,
             sitasi = report.citationList()
         )
+        result.onFailure { err ->
+            Log.e(TAG, "Text share failed", err)
+            emitMessage("Tidak ada aplikasi untuk membagikan teks")
+        }
     }
 
     fun preloadOfflineAssets() {

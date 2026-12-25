@@ -145,7 +145,7 @@ object NotificationHelper {
         )
         val body = description.ifBlank { "Jadwal sidang atau tenggat hukum Anda telah tiba." }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_legal)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$body\n\nLegal Assistant • by.wahyu"))

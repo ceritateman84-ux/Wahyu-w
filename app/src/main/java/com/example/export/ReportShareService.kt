@@ -293,7 +293,7 @@ object ReportShareService {
             firma = firma
         )
 
-    fun shareText(context: Context, judul: String, praktisi: String, konten: String, sitasi: List<String>) {
+    fun shareText(context: Context, judul: String, praktisi: String, konten: String, sitasi: List<String>): Result<Unit> = runCatching {
         val text = buildString {
             appendLine(judul)
             appendLine("Praktisi: ${ReportCatalog.praktisiName(praktisi)}")
