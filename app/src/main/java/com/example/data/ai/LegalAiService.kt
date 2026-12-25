@@ -231,4 +231,60 @@ class LegalAiService(
             promptDigunakan = customPromptText ?: type.instruksiSistem
         )
     }
+
+    suspend fun draftFromTemplate(
+        templateTitle: String,
+        templateCategory: String,
+        templateBaseText: String,
+        values: Map<String, String>,
+        firmName: String
+    ): GeneratedReport {
+        ensureFirebaseReady()
+        val sb = StringBuilder()
+        sb.appendLine("TUGAS: Susun dan sempurnakan dokumen/surat hukum Indonesia berikut menjadi naskah final yang lengkap, formal, rapi, dan siap digunakan untuk pemberkasan atau legal drafting.")
+        sb.appendLine("TEMPLATE DIPILIH: $templateTitle ($templateCategory)")
+        sb.appendLine("FIRMA / KANTOR HUKUM: $firmName")
+        sb.appendLine()
+        sb.appendLine("DATA ISIAN PENGGUNA:")
+        values.forEach { (k, v) ->
+            if (v.isNotBlank()) {
+                sb.appendLine("- $k: $v")
+            }
+        }
+        sb.appendLine()
+        sb.appendLine("KERANGKA TEMPLATE DASAR:")
+        sb.appendLine(templateBaseText.take(6000))
+        sb.appendLine()
+        sb.appendLine("Lengkapi seluruh klausul secara profesional dalam Bahasa Indonesia baku tanpa placeholder kosong yang tidak perlu, dan cantumkan daftar pasal/regulasi Indonesia relevan pada 'sitasi'.")
+
+        val prompt = sb.toString()
+        val rawJson = runWithFallback { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Model mengembalikan respons kosong.")
+        }
+        val json = JSONObject(extractJsonObject(rawJson))
+        val konten = json.optString("konten").trim()
+        if (konten.isBlank()) {
+            throw IllegalStateException("Isi draf AI kosong.")
+        }
+        val sitasiArray = json.optJSONArray("sitasi")
+        val sitasi = if (sitasiArray != null) {
+            (0 until sitasiArray.length()).mapNotNull { idx ->
+                sitasiArray.optString(idx).trim().takeIf { it.isNotEmpty() }
+            }
+        } else {
+            emptyList()
+        }
+        return GeneratedReport(
+            konten = konten,
+            sitasi = sitasi,
+            promptDigunakan = "Draft Template: $templateTitle"
+        )
+    }
 }

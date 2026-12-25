@@ -82,7 +82,7 @@ fun BatchReportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Batch Report") },
+                title = { Text("Laporan Massal") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
@@ -100,7 +100,7 @@ fun BatchReportScreen(
         ) {
             item {
                 Text(
-                    text = "Generate beberapa laporan sekaligus untuk satu klien",
+                    text = "Buat beberapa dokumen hukum sekaligus untuk satu klien",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -263,7 +263,7 @@ fun BatchReportScreen(
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Generate ${selectedIds.size} Laporan")
+                    Text("Buat ${selectedIds.size} Laporan")
                 }
                 AuthorFooterCredit()
             }
@@ -290,7 +290,7 @@ fun BatchProgressScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Batch Progress ($doneCount/${items.size})") },
+                title = { Text("Progres Laporan Massal ($doneCount/${items.size})") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))

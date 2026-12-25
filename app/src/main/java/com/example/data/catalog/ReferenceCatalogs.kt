@@ -22,8 +22,25 @@ data class LegalTemplateEntry(
     val judul: String,
     val kategori: String,
     val deskripsi: String,
+    val sektor: String = "Perorangan",
+    val varian: String = "Standar Lengkap",
+    val dasarHukum: String = "KUHPerdata",
+    private val templateIndex: Int = -1
+) {
     val isiTemplate: String
-)
+        get() = if (templateIndex >= 0) {
+            TemplateLibraryEngine.renderContent(templateIndex)
+        } else {
+            "$judul\nDasar Hukum: $dasarHukum\n\n$deskripsi"
+        }
+
+    fun render(values: Map<String, String>, firmName: String): String =
+        if (templateIndex >= 0) {
+            TemplateLibraryEngine.renderContent(templateIndex, values, firmName)
+        } else {
+            isiTemplate
+        }
+}
 
 object DictionaryCatalog {
     val entries = listOf(
@@ -150,217 +167,55 @@ object YurisprudensiCatalog {
 }
 
 object TemplateCatalog {
-    val entries = listOf(
-        LegalTemplateEntry(
-            id = "tpl_somasi",
-            judul = "Surat Somasi Pertama (Wanprestasi)",
-            kategori = "Litigasi",
-            deskripsi = "Template teguran resmi kepada debitur atau mitra bisnis yang lalai memenuhi kewajiban.",
-            isiTemplate = """
-                Nomor   : [Nomor Surat]
-                Perihal : SOMASI PERTAMA (TEGURAN HUKUM)
+    val totalCount: Int get() = TemplateLibraryEngine.totalCount
+    val categories: List<String> get() = TemplateLibraryEngine.categories
+    val sectors: List<TemplateSector> get() = TemplateLibraryEngine.sectors
 
-                Kepada Yth.
-                [Nama Penerima / Perusahaan]
-                [Alamat Lengkap]
+    val entries: List<LegalTemplateEntry> by lazy {
+        List(TemplateLibraryEngine.totalCount) { idx ->
+            val (arch, sector, posture) = TemplateLibraryEngine.decompose(idx)
+            LegalTemplateEntry(
+                id = TemplateLibraryEngine.buildId(idx),
+                judul = "${arch.title} (${sector.label} — ${posture.label})",
+                kategori = arch.category,
+                deskripsi = "${arch.summary} • ${arch.dasarHukum}",
+                sektor = sector.label,
+                varian = posture.label,
+                dasarHukum = arch.dasarHukum,
+                templateIndex = idx
+            )
+        }
+    }
 
-                Dengan hormat,
-                Kami yang bertanda tangan di bawah ini bertindak untuk dan atas nama Klien kami, [Nama Klien], berdasarkan Surat Kuasa Khusus tertanggal [Tanggal].
+    private val byIdMap: Map<String, LegalTemplateEntry> by lazy {
+        entries.associateBy { it.id }
+    }
 
-                Bahwa berdasarkan [Judul & Tanggal Perjanjian], Saudara memiliki kewajiban untuk [Uraian Kewajiban/Pembayaran Sebesar Rp ...] yang telah jatuh tempo pada [Tanggal Jatuh Tempo].
+    fun byId(id: String): LegalTemplateEntry? {
+        byIdMap[id]?.let { return it }
+        val idx = TemplateLibraryEngine.parseIndex(id) ?: return null
+        return entries.getOrNull(idx)
+    }
 
-                Hingga surat ini diterbitkan, Saudara belum melaksanakan kewajiban tersebut sehingga patut diduga telah melakukan Wanprestasi sebagaimana dimaksud Pasal 1238 jo. Pasal 1243 KUHPerdata.
-
-                Oleh karena itu, kami memberi waktu paling lambat 7 (tujuh) hari kalender sejak surat ini diterima untuk menyelesaikan kewajiban tersebut. Apabila diabaikan, Klien kami akan menempuh upaya hukum baik perdata maupun pidana yang tersedia.
-
-                Hormat kami,
-                [Nama Advokat / Firma]
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_kuasa",
-            judul = "Surat Kuasa Khusus Perdata",
-            kategori = "Litigasi",
-            deskripsi = "Format standar surat kuasa khusus untuk beracara di Pengadilan Negeri.",
-            isiTemplate = """
-                SURAT KUASA KHUSUS
-
-                Yang bertanda tangan di bawah ini:
-                Nama     : [Nama Pemberi Kuasa]
-                NIK      : [Nomor KTP]
-                Alamat   : [Alamat Lengkap]
-                Selanjutnya disebut PEMBERI KUASA.
-
-                Dengan ini memberikan kuasa penuh dengan hak substitusi kepada:
-                [Nama Advokat, S.H., M.H.]
-                Advokat pada [Nama Kantor Hukum], beralamat di [Alamat Kantor].
-                Selanjutnya disebut PENERIMA KUASA.
-
-                KHUSUS
-                Untuk dan atas nama Pemberi Kuasa mewakili serta mendampingi sebagai [Penggugat/Tergugat] di Pengadilan Negeri [Kota] dalam perkara [Jenis Perkara] melawan [Nama Pihak Lawan].
-
-                Demikian Surat Kuasa Khusus ini dibuat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.
-
-                [Kota], [Tanggal]
-                Pemberi Kuasa,              Penerima Kuasa,
-                [Meterai Rp10.000]
-                ([Nama])                    ([Nama Advokat])
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_nda",
-            judul = "Perjanjian Kerahasiaan (NDA)",
-            kategori = "Korporasi",
-            deskripsi = "Non-Disclosure Agreement ringkas untuk melindungi data bisnis dan informasi rahasia.",
-            isiTemplate = """
-                PERJANJIAN KERAHASIAAN (NON-DISCLOSURE AGREEMENT)
-
-                Pada hari ini [Hari], tanggal [Tanggal], dibuat oleh dan antara:
-                1. [Nama Pihak Pertama], selanjutnya disebut PIHAK PENGUNGKAP.
-                2. [Nama Pihak Kedua], selanjutnya disebut PIHAK PENERIMA.
-
-                Pasal 1 — Definisi Informasi Rahasia
-                Informasi Rahasia mencakup seluruh data teknis, keuangan, strategi bisnis, daftar klien, kode sumber, dan dokumen lain yang diserahkan dalam rangka [Tujuan Kerja Sama].
-
-                Pasal 2 — Kewajiban Kerahasiaan
-                Pihak Penerima wajib menjaga kerahasiaan, tidak menggandakan, dan tidak mengungkapkan Informasi Rahasia kepada pihak ketiga tanpa persetujuan tertulis Pihak Pengungkap.
-
-                Pasal 3 — Jangka Waktu
-                Kewajiban ini berlaku selama [X] tahun sejak perjanjian ditandatangani.
-
-                Pasal 4 — Penyelesaian Sengketa
-                Setiap perselisihan diselesaikan secara musyawarah, dan apabila tidak tercapai mufakat diselesaikan melalui Pengadilan Negeri [Kota].
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_mou",
-            judul = "Nota Kesepahaman (MoU)",
-            kategori = "Korporasi",
-            deskripsi = "Kerangka kesepakatan awal kerja sama bisnis antar perusahaan sebelum kontrak definitif.",
-            isiTemplate = """
-                NOTA KESEPAHAMAN (MEMORANDUM OF UNDERSTANDING)
-                Nomor: [Nomor Dokumen]
-
-                Antara [PT A] dan [PT B] tentang [Judul Kerja Sama].
-
-                1. Maksud & Tujuan: Menjajaki kerja sama strategis dalam bidang [Bidang Usaha].
-                2. Ruang Lingkup: Pertukaran informasi awal, kajian kelayakan, dan penyusunan perjanjian definitif.
-                3. Jangka Waktu: Berlaku selama [6/12] bulan sejak tanggal penandatanganan.
-                4. Sifat Mengikat: Kecuali klausul kerahasiaan dan biaya, Nota Kesepahaman ini bersifat indikatif dan akan diatur lebih rinci dalam Perjanjian Kerja Sama (PKS).
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_pks",
-            judul = "Kerangka Perjanjian Kerja Sama (PKS)",
-            kategori = "Korporasi",
-            deskripsi = "Struktur klausul pokok perjanjian komersial sesuai Pasal 1320 & 1338 KUHPerdata.",
-            isiTemplate = """
-                PERJANJIAN KERJA SAMA [NAMA PROGRAM]
-
-                I.   Komparisi Para Pihak & Kewenangan Bertindak
-                II.  Latar Belakang (Premis / Recitals)
-                III. Definisi & Ruang Lingkup Pekerjaan
-                IV.  Hak & Kewajiban Masing-Masing Pihak
-                V.   Nilai Kontrak, Tata Cara Pembayaran, & Pajak
-                VI.  Jangka Waktu & Mekanisme Perpanjangan
-                VII. Pernyataan & Jaminan (Representations & Warranties)
-                VIII.Keadaan Memaksa (Force Majeure)
-                IX.  Wanprestasi, Denda, & Pengakhiran Perjanjian
-                X.   Perlindungan Data Pribadi & Kerahasiaan
-                XI.  Hukum yang Berlaku & Domisili Hukum
-                XII. Ketentuan Penutup & Tanda Tangan
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_sewa",
-            judul = "Perjanjian Sewa Menyewa Properti",
-            kategori = "Perdata",
-            deskripsi = "Draf pokok sewa rumah, ruko, atau ruang kantor dengan klausul deposit dan perbaikan.",
-            isiTemplate = """
-                PERJANJIAN SEWA MENYEWA
-
-                Pihak Pertama (Pemilik) menyewakan kepada Pihak Kedua (Penyewa) objek berupa [Rumah/Ruko/Ruang Kantor] beralamat di [Alamat], luas [m²], berdasarkan sertifikat [SHM/SHGB No. ...].
-
-                - Masa Sewa      : [Tanggal Mulai] s.d. [Tanggal Berakhir]
-                - Harga Sewa     : Rp [Nominal] dibayar secara [Sekaligus/Tahunan]
-                - Uang Jaminan   : Rp [Nominal] (dikembalikan setelah inspeksi akhir)
-                - Perawatan      : Kerusakan struktur ditanggung Pemilik; pemeliharaan rutin, listrik, air, dan internet ditanggung Penyewa.
-                - Larangan       : Penyewa dilarang mengalihkan/mensubsewakan tanpa izin tertulis Pemilik.
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_gugatan",
-            judul = "Sistematika Gugatan Wanprestasi",
-            kategori = "Litigasi",
-            deskripsi = "Kerangka baku penyusunan gugatan wanprestasi di Pengadilan Negeri.",
-            isiTemplate = """
-                [Kota], [Tanggal]
-                Kepada Yth. Ketua Pengadilan Negeri [Kota]
-
-                Perihal: Gugatan Wanprestasi
-
-                1. Identitas Penggugat & Tergugat (beserta kuasa hukum)
-                2. Posita / Duduk Perkara:
-                   - Adanya perjanjian sah antara Penggugat dan Tergugat
-                   - Kewajiban prestasi Tergugat & waktu jatuh tempo
-                   - Bukti kelalaian / somasi yang telah dilayangkan
-                   - Rincian kerugian materiil dan imateriil (bila ada)
-                   - Permohonan sita jaminan & dwangsom (bila beralasan)
-                3. Petitum Primair & Subsidair (Ex Aequo et Bono).
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_rups",
-            judul = "Kerangka Berita Acara RUPS LB",
-            kategori = "Kenotariatan",
-            deskripsi = "Daftar agenda dan syarat kuorum untuk Rapat Umum Pemegang Saham Luar Biasa.",
-            isiTemplate = """
-                CHECKLIST & KERANGKA BERITA ACARA RUPS LUAR BIASA
-                PT [Nama Perseroan]
-
-                - Verifikasi pemanggilan RUPS minimal 14 hari sebelum rapat (Pasal 82 UU PT).
-                - Daftar hadir pemegang saham & penghitungan kuorum sesuai UU PT / Anggaran Dasar.
-                - Agenda rapat: [Perubahan Pengurus / Pengalihan Saham / Perubahan Modal].
-                - Pengambilan keputusan (musyawarah mufakat atau pemungutan suara).
-                - Pemberian kuasa kepada Direksi untuk menyatakan keputusan dalam Akta Notaris & lapor ke Kemenkumham (AHU Online) maksimal 30 hari.
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_lo",
-            judul = "Template Struktur Legal Opinion",
-            kategori = "Analisis",
-            deskripsi = "Format baku penyusunan pendapat hukum untuk klien korporasi maupun individu.",
-            isiTemplate = """
-                PENDAPAT HUKUM (LEGAL OPINION)
-                Nomor: [Nomor LO]
-                Klien: [Nama Klien]
-
-                I.   Pendahuluan & Pembatasan (Assumptions & Qualifications)
-                II.  Posisi Kasus / Fakta Hukum
-                III. Isu Hukum (Legal Issues)
-                IV.  Dasar Hukum & Yurisprudensi Relevan
-                V.   Analisis Hukum
-                VI.  Kesimpulan & Rekomendasi Langkah Strategis
-            """.trimIndent()
-        ),
-        LegalTemplateEntry(
-            id = "tpl_tunda_eksekusi",
-            judul = "Permohonan Penundaan Eksekusi",
-            kategori = "Litigasi",
-            deskripsi = "Kerangka surat permohonan penundaan pelaksanaan eksekusi ke Ketua Pengadilan Negeri.",
-            isiTemplate = """
-                Kepada Yth. Ketua Pengadilan Negeri [Kota]
-                Perihal: Permohonan Penundaan Eksekusi Perkara No. [Nomor]
-
-                Dengan hormat,
-                Pemohon mengajukan permohonan penundaan pelaksanaan eksekusi dengan alasan kemanusiaan, adanya upaya hukum luar biasa (Peninjauan Kembali), dan/atau negosiasi penyelesaian damai yang sedang berlangsung dengan pihak Termohon.
-
-                Dilampirkan bukti pendukung:
-                1. Akta permohonan upaya hukum / surat penawaran damai.
-                2. Kronologi singkat dampak kerugian yang tidak dapat dipulihkan.
-
-                Hormat kami, [Nama Kuasa Hukum]
-            """.trimIndent()
-        )
-    )
+    fun filter(
+        query: String = "",
+        category: String? = null,
+        sector: String? = null,
+        favoriteIds: Set<String> = emptySet(),
+        favoritesOnly: Boolean = false
+    ): List<LegalTemplateEntry> {
+        val q = query.trim().lowercase()
+        return entries.filter { item ->
+            if (favoritesOnly && !favoriteIds.contains(item.id)) return@filter false
+            if (category != null && item.kategori != category) return@filter false
+            if (sector != null && item.sektor != sector) return@filter false
+            if (q.isEmpty()) return@filter true
+            item.judul.lowercase().contains(q) ||
+                item.deskripsi.lowercase().contains(q) ||
+                item.kategori.lowercase().contains(q) ||
+                item.sektor.lowercase().contains(q) ||
+                item.varian.lowercase().contains(q) ||
+                item.id.lowercase().contains(q)
+        }
+    }
 }

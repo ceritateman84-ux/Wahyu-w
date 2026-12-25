@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.LegalAiService
 import com.example.data.catalog.DictionaryCatalog
+import com.example.data.catalog.LegalTemplateEntry
 import com.example.data.catalog.ReportCatalog
 import com.example.data.catalog.ReportType
 import com.example.data.catalog.TemplateCatalog
@@ -21,9 +22,12 @@ import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.LegalRepository
 import com.example.export.BackupService
 import com.example.export.ReportShareService
+import com.example.firebase.isFirebaseInitialized
 import com.example.notifications.NotificationHelper
 import com.example.util.DateUtils
+import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -67,6 +71,7 @@ sealed interface SubScreen {
         val reportTypeName: String,
         val existing: ReportPromptEntity? = null
     ) : SubScreen
+    data class TemplateDraft(val templateId: String) : SubScreen
 }
 
 sealed interface AiGenState {
@@ -95,14 +100,20 @@ data class BatchItemUi(
 )
 
 class LegalViewModel(
-    private val app: Application,
-    val currentUser: FirebaseUser,
-    private val cloudSyncRepo: CloudSyncRepository
+    private val app: Application
 ) : ViewModel() {
     private val db = LegalDatabase.getInstance(app)
     private val repository = LegalRepository(db.legalDao())
     private val prefsRepo = UserPreferencesRepository(app)
     private val aiService = LegalAiService(app)
+    private val cloudSyncRepo: CloudSyncRepository? by lazy {
+        if (isFirebaseInitialized(app)) CloudSyncRepository(app) else null
+    }
+
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(
+        if (isFirebaseInitialized(app)) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+    )
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
     val userPrefs: StateFlow<UserPrefs> = prefsRepo.userPrefsFlow.stateIn(
         scope = viewModelScope,
@@ -164,23 +175,53 @@ class LegalViewModel(
     private val notifCounter = AtomicInteger((System.currentTimeMillis() % 100_000L).toInt())
 
     init {
-        // Initial non-blocking sync when signed in; falls back gracefully when offline
-        triggerCloudSync(showToast = false)
+        // Non-blocking sync only if user has optionally signed in with Google
+        if (_currentUser.value != null) {
+            triggerCloudSync(showToast = false)
+        }
+    }
+
+    fun onUserSignedIn(user: FirebaseUser?) {
+        val prevUid = _currentUser.value?.uid
+        _currentUser.value = user
+        if (user != null && user.uid != prevUid) {
+            triggerCloudSync(showToast = true)
+        }
+    }
+
+    fun onUserSignedOut() {
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        _currentUser.value = null
+        _syncState.value = CloudSyncState.Idle
+    }
+
+    private fun activeCloudRepoOrNull(): CloudSyncRepository? {
+        if (!isFirebaseInitialized(app) || _currentUser.value == null) return null
+        return cloudSyncRepo
     }
 
     fun triggerCloudSync(showToast: Boolean = true) {
+        val user = _currentUser.value
+        val repo = activeCloudRepoOrNull()
+        if (user == null || repo == null) {
+            val msg = "Mode offline aktif • akun Google opsional di Pengaturan"
+            _syncState.value = CloudSyncState.Idle
+            if (showToast) emitMessage(msg)
+            return
+        }
         if (activeSyncJob?.isActive == true) return
         activeSyncJob = viewModelScope.launch {
-            if (!cloudSyncRepo.isOnline()) {
+            if (!repo.isOnline()) {
                 val msg = "Mode offline aktif • berkas tersimpan di perangkat"
                 _syncState.value = CloudSyncState.Offline(msg)
                 if (showToast) emitMessage(msg)
                 return@launch
             }
             _syncState.value = CloudSyncState.Syncing
-            val result = cloudSyncRepo.syncWithRoom(
+            val result = repo.syncWithRoom(
                 dao = repository.legalDao,
-                user = currentUser,
+                user = user,
                 firmName = userPrefs.value.firmName,
                 defaultPraktisi = userPrefs.value.defaultPraktisi
             )
@@ -208,10 +249,11 @@ class LegalViewModel(
         }
     }
 
-    private fun pushInBackground(action: suspend () -> Unit) {
+    private fun pushInBackground(action: suspend (CloudSyncRepository) -> Unit) {
+        val repo = activeCloudRepoOrNull() ?: return
         viewModelScope.launch {
             try {
-                action()
+                action(repo)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -236,7 +278,7 @@ class LegalViewModel(
         val current = _backStack.value
         if (current.isNotEmpty()) {
             val popped = current.last()
-            if (popped is SubScreen.CreateReport && activeGenJob?.isActive == true) {
+            if ((popped is SubScreen.CreateReport || popped is SubScreen.TemplateDraft) && activeGenJob?.isActive == true) {
                 activeGenJob?.cancel()
                 activeGenJob = null
                 _aiGenState.value = AiGenState.Idle
@@ -264,8 +306,9 @@ class LegalViewModel(
         viewModelScope.launch {
             prefsRepo.setFirmName(name)
             emitMessage("Nama firma diperbarui")
-            pushInBackground {
-                cloudSyncRepo.upsertUserProfile(currentUser, name, userPrefs.value.defaultPraktisi)
+            pushInBackground { repo ->
+                val user = _currentUser.value ?: return@pushInBackground
+                repo.upsertUserProfile(user, name, userPrefs.value.defaultPraktisi)
             }
         }
     }
@@ -273,8 +316,9 @@ class LegalViewModel(
     fun setDefaultPraktisi(id: String) {
         viewModelScope.launch {
             prefsRepo.setDefaultPraktisi(id)
-            pushInBackground {
-                cloudSyncRepo.upsertUserProfile(currentUser, userPrefs.value.firmName, id)
+            pushInBackground { repo ->
+                val user = _currentUser.value ?: return@pushInBackground
+                repo.upsertUserProfile(user, userPrefs.value.firmName, id)
             }
         }
     }
@@ -332,9 +376,9 @@ class LegalViewModel(
                 _activeReportDetail.value = savedReport
                 _aiGenState.value = AiGenState.Success(savedReport.id, 1)
                 emitMessage("Laporan tersimpan (versi 1)")
-                pushInBackground {
-                    cloudSyncRepo.pushReport(savedReport, isNew = true)
-                    cloudSyncRepo.pushVersion(savedVersion, isNew = true)
+                pushInBackground { repo ->
+                    repo.pushReport(savedReport, isNew = true)
+                    repo.pushVersion(savedVersion, isNew = true)
                 }
                 val withoutCreate = _backStack.value.dropLastWhile { it is SubScreen.CreateReport }
                 _backStack.value = withoutCreate + SubScreen.ReportDetail(savedReport.id)
@@ -356,11 +400,7 @@ class LegalViewModel(
         report: LegalReportEntity,
         revisionNote: String
     ) {
-        val type = ReportCatalog.byId(report.reportTypeId)
-        if (type == null) {
-            emitMessage("Jenis laporan tidak ditemukan.")
-            return
-        }
+        val type = ReportCatalog.byId(report.reportTypeId) ?: ReportCatalog.all.first()
         viewModelScope.launch {
             _aiGenState.value = AiGenState.Loading("Membuat revisi versi baru...")
             try {
@@ -388,9 +428,9 @@ class LegalViewModel(
                 _activeReportDetail.value = updatedReport
                 _aiGenState.value = AiGenState.Success(report.id, newVersion)
                 emitMessage("Berhasil menyimpan versi v$newVersion")
-                pushInBackground {
-                    if (updatedReport != null) cloudSyncRepo.pushReport(updatedReport, isNew = false)
-                    cloudSyncRepo.pushVersion(newVersionEntity, isNew = true)
+                pushInBackground { repo ->
+                    if (updatedReport != null) repo.pushReport(updatedReport, isNew = false)
+                    repo.pushVersion(newVersionEntity, isNew = true)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Regenerate timed out", e)
@@ -463,9 +503,9 @@ class LegalViewModel(
                         promptDigunakan = generated.promptDigunakan,
                         catatanRevisi = "Batch Report (v1)"
                     )
-                    pushInBackground {
-                        cloudSyncRepo.pushReport(savedReport, isNew = true)
-                        cloudSyncRepo.pushVersion(savedVersion, isNew = true)
+                    pushInBackground { repo ->
+                        repo.pushReport(savedReport, isNew = true)
+                        repo.pushVersion(savedVersion, isNew = true)
                     }
                     mutable[i] = item.copy(status = BatchStatus.DONE, savedReportId = savedReport.id)
                 } catch (e: CancellationException) {
@@ -492,7 +532,7 @@ class LegalViewModel(
                 _activeReportDetail.value = updated
             }
             emitMessage(if (updated.isFavorite) "Ditambahkan ke favorit" else "Dihapus dari favorit")
-            pushInBackground { cloudSyncRepo.pushReport(updated, isNew = false) }
+            pushInBackground { repo -> repo.pushReport(updated, isNew = false) }
         }
     }
 
@@ -504,7 +544,7 @@ class LegalViewModel(
             }
             emitMessage("Laporan dihapus")
             if (deleted != null) {
-                pushInBackground { cloudSyncRepo.deleteReport(deleted.syncId) }
+                pushInBackground { repo -> repo.deleteReport(deleted.syncId) }
             }
         }
     }
@@ -532,7 +572,7 @@ class LegalViewModel(
                 )
             )
             emitMessage("Prompt kustom disimpan")
-            pushInBackground { cloudSyncRepo.pushPrompt(saved, isNew = existingId == 0L) }
+            pushInBackground { repo -> repo.pushPrompt(saved, isNew = existingId == 0L) }
             popScreen()
         }
     }
@@ -542,7 +582,7 @@ class LegalViewModel(
             val deleted = repository.deletePrompt(promptId)
             emitMessage("Prompt dihapus")
             if (deleted != null) {
-                pushInBackground { cloudSyncRepo.deletePrompt(deleted.syncId) }
+                pushInBackground { repo -> repo.deletePrompt(deleted.syncId) }
             }
         }
     }
@@ -569,7 +609,7 @@ class LegalViewModel(
                     createdAt = DateUtils.nowTimestamp()
                 )
             )
-            pushInBackground { cloudSyncRepo.pushReminder(saved, isNew = true) }
+            pushInBackground { repo -> repo.pushReminder(saved, isNew = true) }
             emitMessage(
                 if (scheduled) "Pengingat sidang dijadwalkan"
                 else "Pengingat tersimpan (waktu telah lewat)"
@@ -595,7 +635,7 @@ class LegalViewModel(
                 emitMessage("Pengingat dinonaktifkan")
             }
             if (updated != null) {
-                pushInBackground { cloudSyncRepo.pushReminder(updated, isNew = false) }
+                pushInBackground { repo -> repo.pushReminder(updated, isNew = false) }
             }
         }
     }
@@ -606,7 +646,7 @@ class LegalViewModel(
             val deleted = repository.deleteReminder(reminder.id)
             emitMessage("Pengingat dihapus")
             if (deleted != null) {
-                pushInBackground { cloudSyncRepo.deleteReminder(deleted.syncId) }
+                pushInBackground { repo -> repo.deleteReminder(deleted.syncId) }
             }
         }
     }
@@ -616,7 +656,7 @@ class LegalViewModel(
             val isFav = favoriteTemplateIds.value.contains(templateId)
             val nowFav = repository.toggleFavoriteTemplate(templateId, isFav)
             emitMessage(if (nowFav) "Template difavoritkan" else "Template dihapus dari favorit")
-            pushInBackground { cloudSyncRepo.setFavoriteTemplate(templateId, nowFav) }
+            pushInBackground { repo -> repo.setFavoriteTemplate(templateId, nowFav) }
         }
     }
 
@@ -687,8 +727,130 @@ class LegalViewModel(
         }
     }
 
+    fun saveTemplateDraftOffline(
+        judul: String,
+        konten: String,
+        klien: String?,
+        nomorPerkara: String?,
+        sitasi: List<String>
+    ) {
+        viewModelScope.launch {
+            val (savedReport, savedVersion) = repository.saveNewReport(
+                reportTypeId = "template_draft",
+                judul = judul,
+                praktisi = userPrefs.value.defaultPraktisi,
+                konten = konten,
+                sitasi = sitasi,
+                klien = klien,
+                nomorPerkara = nomorPerkara,
+                promptDigunakan = "Template Offline: $judul",
+                catatanRevisi = "Draf template offline (v1)"
+            )
+            _activeReportDetail.value = savedReport
+            emitMessage("Draf template tersimpan offline")
+            pushInBackground { repo ->
+                repo.pushReport(savedReport, isNew = true)
+                repo.pushVersion(savedVersion, isNew = true)
+            }
+            val withoutDraft = _backStack.value.dropLastWhile { it is SubScreen.TemplateDraft }
+            _backStack.value = withoutDraft + SubScreen.ReportDetail(savedReport.id)
+        }
+    }
+
+    fun exportTemplatePdf(
+        judul: String,
+        konten: String,
+        klien: String?,
+        nomorPerkara: String?,
+        sitasi: List<String>
+    ) {
+        val result = ReportShareService.exportAndSharePdf(
+            context = app,
+            judul = judul,
+            praktisi = userPrefs.value.defaultPraktisi,
+            klien = klien,
+            nomorPerkara = nomorPerkara,
+            tanggal = DateUtils.nowTimestamp(),
+            versi = 1,
+            konten = konten,
+            sitasi = sitasi,
+            firma = userPrefs.value.firmName
+        )
+        result.onFailure { err ->
+            Log.e(TAG, "Template PDF export failed", err)
+            emitMessage("Gagal membuat PDF: ${err.localizedMessage}")
+        }
+    }
+
+    fun shareTemplateText(judul: String, konten: String) {
+        val result = ReportShareService.shareText(
+            context = app,
+            judul = judul,
+            praktisi = userPrefs.value.defaultPraktisi,
+            konten = konten,
+            sitasi = emptyList()
+        )
+        result.onFailure { err ->
+            Log.e(TAG, "Template text share failed", err)
+            emitMessage("Tidak ada aplikasi untuk membagikan teks")
+        }
+    }
+
+    fun draftTemplateWithAi(
+        template: LegalTemplateEntry,
+        values: Map<String, String>,
+        renderedBase: String
+    ) {
+        activeGenJob?.cancel()
+        activeGenJob = viewModelScope.launch {
+            _aiGenState.value = AiGenState.Loading("Menyusun ${template.judul} dengan AI...")
+            try {
+                val generated = aiService.draftFromTemplate(
+                    templateTitle = template.judul,
+                    templateCategory = template.kategori,
+                    templateBaseText = renderedBase,
+                    values = values,
+                    firmName = userPrefs.value.firmName
+                )
+                val klien = values["pihak_1"]?.trim()?.takeIf { it.isNotBlank() }
+                val nomor = values["nomor_surat"]?.trim()?.takeIf { it.isNotBlank() }
+                val judul = if (klien != null) "${template.judul} — $klien" else template.judul
+                val (savedReport, savedVersion) = repository.saveNewReport(
+                    reportTypeId = "template_draft",
+                    judul = judul,
+                    praktisi = userPrefs.value.defaultPraktisi,
+                    konten = generated.konten,
+                    sitasi = generated.sitasi,
+                    klien = klien,
+                    nomorPerkara = nomor,
+                    promptDigunakan = generated.promptDigunakan,
+                    catatanRevisi = "Drafting AI dari template ${template.id} (v1)"
+                )
+                _activeReportDetail.value = savedReport
+                _aiGenState.value = AiGenState.Success(savedReport.id, 1)
+                emitMessage("Draf AI tersimpan ke Laporan (v1)")
+                pushInBackground { repo ->
+                    repo.pushReport(savedReport, isNew = true)
+                    repo.pushVersion(savedVersion, isNew = true)
+                }
+                val withoutDraft = _backStack.value.dropLastWhile { it is SubScreen.TemplateDraft }
+                _backStack.value = withoutDraft + SubScreen.ReportDetail(savedReport.id)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Template AI drafting timed out", e)
+                _aiGenState.value = AiGenState.Error("Waktu penyusunan AI habis. Silakan coba lagi atau gunakan draf offline.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Template AI drafting failed", e)
+                _aiGenState.value = AiGenState.Error(
+                    e.localizedMessage ?: "Gagal menyusun dengan AI. Pastikan perangkat terhubung internet."
+                )
+            }
+        }
+    }
+
     fun preloadOfflineAssets() {
-        val total = TemplateCatalog.entries.size +
+        val total = TemplateCatalog.totalCount +
             DictionaryCatalog.entries.size +
             YurisprudensiCatalog.entries.size +
             ReportCatalog.all.size

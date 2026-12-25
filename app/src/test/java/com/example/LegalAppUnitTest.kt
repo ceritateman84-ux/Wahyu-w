@@ -61,4 +61,29 @@ class LegalAppUnitTest {
         assertTrue("Expected date to contain 26, got $formatted", formatted.contains("26"))
         assertFalse(formatted.isBlank())
     }
+
+    @Test
+    fun templateLibrary_has10000UniqueRenderableTemplates() {
+        assertEquals(10_000, TemplateCatalog.totalCount)
+        assertEquals(10_000, TemplateCatalog.entries.size)
+        val legacy = TemplateCatalog.byId("tpl_somasi")
+        assertNotNull(legacy)
+        val rendered = legacy!!.render(
+            values = mapOf(
+                "pihak_1" to "PT Maju Jaya",
+                "pihak_2" to "CV Abadi",
+                "nomor_surat" to "001/SOM/2026",
+                "kota" to "Jakarta",
+                "tanggal" to "2026-12-25",
+                "nilai_objek" to "Rp 150.000.000",
+                "catatan" to "Keterlambatan pembayaran termin ke-2"
+            ),
+            firmName = "Firma Hukum Wahyu"
+        )
+        assertTrue(rendered.contains("PT Maju Jaya"))
+        assertTrue(rendered.contains("CV Abadi"))
+        assertTrue(rendered.contains("001/SOM/2026"))
+        assertTrue(rendered.contains("Keterlambatan pembayaran termin ke-2"))
+    }
 }
+

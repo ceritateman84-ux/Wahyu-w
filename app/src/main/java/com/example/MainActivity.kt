@@ -41,7 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,12 +56,12 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.attemptAutoSignIn
+import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
 import com.example.data.catalog.ReportCatalog
+import com.example.data.catalog.TemplateCatalog
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.UserPrefs
-import com.example.data.remote.CloudSyncRepository
 import com.example.firebase.configureAppCheck
 import com.example.firebase.isFirebaseInitialized
 import com.example.notifications.NotificationHelper
@@ -70,7 +70,6 @@ import com.example.ui.LegalViewModel
 import com.example.ui.MainTab
 import com.example.ui.SubScreen
 import com.example.ui.components.AuthorSignatureBadge
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BatchProgressScreen
 import com.example.ui.screens.BatchReportScreen
 import com.example.ui.screens.CreateReportScreen
@@ -83,10 +82,10 @@ import com.example.ui.screens.ReportPromptListScreen
 import com.example.ui.screens.ReportVersionScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TemplateDraftScreen
 import com.example.ui.theme.LegalAssistantTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.collectLatest
 
@@ -123,99 +122,67 @@ class MainActivity : ComponentActivity() {
 private fun AppContent(application: Application) {
     val context = LocalContext.current
     val isFirebaseReady = remember(context) { isFirebaseInitialized(context) }
-
-    if (!isFirebaseReady) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.widthIn(max = 480.dp)
-            ) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Konfigurasi Firebase Belum Terpasang",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
-                    Text(
-                        text = "File app/google-services.json tidak ditemukan di APK ini, sehingga login Google, Cloud Sync, dan AI belum dapat dijalankan. Pastikan app/google-services.json ikut disertakan lalu build ulang APK terbaru.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
-        }
-        return
-    }
-
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    val vm: LegalViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                LegalViewModel(app = application)
+            }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    )
+
+    DisposableEffect(isFirebaseReady) {
+        if (!isFirebaseReady) {
+            onDispose { }
+        } else {
+            val auth = Firebase.auth
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                val user = firebaseAuth.currentUser
+                if (user != null) {
+                    vm.onUserSignedIn(user)
+                } else {
+                    vm.onUserSignedOut()
+                }
+            }
+            auth.addAuthStateListener(listener)
+            onDispose { auth.removeAuthStateListener(listener) }
+        }
     }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
-            attemptAutoSignIn(
+    LegalAssistantApp(
+        viewModel = vm,
+        isFirebaseReady = isFirebaseReady,
+        onSignInGoogle = {
+            if (!isFirebaseReady) {
+                vm.emitMessage("Konfigurasi Firebase belum terpasang pada APK ini.")
+                return@LegalAssistantApp
+            }
+            onGoogleSignInClicked(
                 context = context,
                 credentialManager = credentialManager,
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                onUnauthenticated = { },
+                onAuthSuccess = {
+                    val user = runCatching { Firebase.auth.currentUser }.getOrNull()
+                    vm.onUserSignedIn(user)
+                    vm.emitMessage("Akun Google terhubung • sinkronisasi aktif")
+                },
+                onAuthError = { msg -> vm.emitMessage(msg) },
                 scope = scope
             )
-        }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            val cloudSyncRepo = remember(application) { CloudSyncRepository(application) }
-            val vm: LegalViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        LegalViewModel(
-                            app = application,
-                            currentUser = user,
-                            cloudSyncRepo = cloudSyncRepo
-                        )
-                    }
-                }
-            )
-            LegalAssistantApp(
-                viewModel = vm,
-                currentUser = user,
-                onSignOut = {
-                    signOut(
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onSignOutComplete = { currentUser = null }
-                    )
+        },
+        onSignOut = {
+            if (!isFirebaseReady) return@LegalAssistantApp
+            signOut(
+                credentialManager = credentialManager,
+                scope = scope,
+                onSignOutComplete = {
+                    vm.onUserSignedOut()
+                    vm.emitMessage("Keluar dari akun Google • mode offline aktif")
                 }
             )
         }
-    }
+    )
 }
 
 private data class NavDestination(
@@ -235,9 +202,11 @@ private val mainDestinations = listOf(
 @Composable
 private fun LegalAssistantApp(
     viewModel: LegalViewModel,
-    currentUser: FirebaseUser,
+    isFirebaseReady: Boolean,
+    onSignInGoogle: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val currentUser by viewModel.currentUser.collectAsState()
     val prefs by viewModel.userPrefs.collectAsState()
     val reports by viewModel.reports.collectAsState()
     val prompts by viewModel.prompts.collectAsState()
@@ -253,6 +222,7 @@ private fun LegalAssistantApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var openPromptSheetOnSettings by remember { mutableStateOf(false) }
+    var referenceInitialTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessages.collectLatest { message ->
@@ -261,12 +231,16 @@ private fun LegalAssistantApp(
     }
 
     val topScreen = backStack.lastOrNull()
-    val syncLabel = when (syncState) {
-        CloudSyncState.Idle -> "Cloud siap"
-        CloudSyncState.Syncing -> "Sinkronisasi..."
-        is CloudSyncState.Synced -> "Tersinkron"
-        is CloudSyncState.Offline -> "Offline siap"
-        is CloudSyncState.Error -> "Perlu sinkron"
+    val syncLabel = if (currentUser == null) {
+        "10.000 Template"
+    } else {
+        when (syncState) {
+            CloudSyncState.Idle -> "Cloud siap"
+            CloudSyncState.Syncing -> "Sinkronisasi..."
+            is CloudSyncState.Synced -> "Tersinkron"
+            is CloudSyncState.Offline -> "Offline siap"
+            is CloudSyncState.Error -> "Perlu sinkron"
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -422,6 +396,35 @@ private fun LegalAssistantApp(
                             }
                         )
                     }
+
+                    is SubScreen.TemplateDraft -> {
+                        val template = remember(topScreen.templateId) {
+                            TemplateCatalog.byId(topScreen.templateId)
+                        }
+                        if (template != null) {
+                            TemplateDraftScreen(
+                                template = template,
+                                isFavorite = favoriteTemplateIds.contains(template.id),
+                                firmName = prefs.firmName,
+                                aiGenState = aiGenState,
+                                onBack = { viewModel.popScreen() },
+                                onToggleFavorite = { viewModel.toggleFavoriteTemplate(template.id) },
+                                onSaveDraftOffline = { judul, konten, klien, nomor, sitasi ->
+                                    viewModel.saveTemplateDraftOffline(judul, konten, klien, nomor, sitasi)
+                                },
+                                onExportPdf = { judul, konten, klien, nomor, sitasi ->
+                                    viewModel.exportTemplatePdf(judul, konten, klien, nomor, sitasi)
+                                },
+                                onShareText = { judul, konten ->
+                                    viewModel.shareTemplateText(judul, konten)
+                                },
+                                onDraftWithAi = { values, renderedBase ->
+                                    viewModel.draftTemplateWithAi(template, values, renderedBase)
+                                },
+                                onShowMessage = { viewModel.emitMessage(it) }
+                            )
+                        }
+                    }
                 }
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -513,7 +516,7 @@ private fun LegalAssistantApp(
                                         it.aktif && it.triggerAtMillis > System.currentTimeMillis()
                                     },
                                     firmName = prefs.firmName,
-                                    userEmail = currentUser.email.orEmpty(),
+                                    userEmail = currentUser?.email.orEmpty(),
                                     syncLabel = syncLabel,
                                     onOpenAccount = { viewModel.selectTab(MainTab.SETTINGS) },
                                     onSelectPraktisi = { viewModel.setDefaultPraktisi(it) },
@@ -529,7 +532,14 @@ private fun LegalAssistantApp(
                                         openPromptSheetOnSettings = true
                                         viewModel.selectTab(MainTab.SETTINGS)
                                     },
-                                    onOpenReference = { viewModel.selectTab(MainTab.REFERENCE) },
+                                    onOpenReference = {
+                                        referenceInitialTab = 0
+                                        viewModel.selectTab(MainTab.REFERENCE)
+                                    },
+                                    onOpenTemplates = {
+                                        referenceInitialTab = 2
+                                        viewModel.selectTab(MainTab.REFERENCE)
+                                    },
                                     onOpenReportsTab = { viewModel.selectTab(MainTab.REPORTS) },
                                     modifier = contentModifier
                                 )
@@ -562,19 +572,26 @@ private fun LegalAssistantApp(
                                 MainTab.REFERENCE -> ReferenceHubScreen(
                                     favoriteTemplateIds = favoriteTemplateIds,
                                     onToggleFavoriteTemplate = { viewModel.toggleFavoriteTemplate(it) },
-                                    onShowMessage = { viewModel.emitMessage(it) },
+                                    onOpenTemplate = { tpl ->
+                                        viewModel.resetAiState()
+                                        viewModel.pushScreen(SubScreen.TemplateDraft(tpl.id))
+                                    },
+                                    initialTab = referenceInitialTab,
                                     modifier = contentModifier
                                 )
 
                                 MainTab.SETTINGS -> SettingsScreen(
-                                    userName = currentUser.displayName.orEmpty(),
-                                    userEmail = currentUser.email.orEmpty(),
+                                    isSignedIn = currentUser != null,
+                                    isFirebaseReady = isFirebaseReady,
+                                    userName = currentUser?.displayName.orEmpty(),
+                                    userEmail = currentUser?.email.orEmpty(),
                                     syncState = syncState,
                                     darkMode = prefs.darkMode,
                                     firmName = prefs.firmName,
                                     reportCount = reports.size,
                                     promptCount = prompts.size,
                                     reminderCount = reminders.size,
+                                    onSignInGoogle = onSignInGoogle,
                                     onManualSync = { viewModel.triggerCloudSync(showToast = true) },
                                     onSignOut = onSignOut,
                                     onToggleDarkMode = { viewModel.setDarkMode(it) },

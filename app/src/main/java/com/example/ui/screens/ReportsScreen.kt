@@ -288,7 +288,7 @@ private fun ReportItemCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Share PDF (Watermark)") },
+                            text = { Text("Bagikan PDF (Watermark)") },
                             leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
@@ -296,7 +296,7 @@ private fun ReportItemCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Share Teks") },
+                            text = { Text("Bagikan Teks") },
                             leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false

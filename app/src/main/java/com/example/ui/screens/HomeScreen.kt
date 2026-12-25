@@ -86,6 +86,7 @@ fun HomeScreen(
     onOpenReminders: () -> Unit,
     onOpenPromptsPicker: () -> Unit,
     onOpenReference: () -> Unit,
+    onOpenTemplates: () -> Unit = onOpenReference,
     onOpenReportsTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -210,7 +211,7 @@ fun HomeScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (userEmail.isNotBlank()) userEmail else "Akun Google terhubung",
+                            text = if (userEmail.isNotBlank()) userEmail else "Mode Offline • Tanpa Login",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -282,8 +283,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     FeatureActionCard(
-                        title = "Batch Report",
-                        subtitle = "Banyak laporan sekaligus",
+                        title = "Laporan Massal",
+                        subtitle = "Buat banyak berkas sekaligus",
                         icon = Icons.Default.Layers,
                         accentBg = MaterialTheme.colorScheme.primaryContainer,
                         accentFg = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -307,7 +308,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     FeatureActionCard(
-                        title = "Prompt Kustom",
+                        title = "Instruksi AI",
                         subtitle = "Gaya bahasa firma Anda",
                         icon = Icons.Default.AutoAwesome,
                         accentBg = MaterialTheme.colorScheme.tertiaryContainer,
@@ -317,12 +318,12 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                     FeatureActionCard(
-                        title = "Referensi Offline",
-                        subtitle = "${DictionaryCatalog.entries.size} kamus • ${YurisprudensiCatalog.entries.size} putusan",
+                        title = "10.000 Template",
+                        subtitle = "Offline • PDF & Drafting AI",
                         icon = Icons.AutoMirrored.Filled.MenuBook,
                         accentBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                         accentFg = MaterialTheme.colorScheme.onSurface,
-                        onClick = onOpenReference,
+                        onClick = onOpenTemplates,
                         testTag = "reference_hub_card",
                         modifier = Modifier.weight(1f)
                     )
@@ -422,7 +423,9 @@ fun HomeScreen(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenTemplates)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -436,7 +439,7 @@ fun HomeScreen(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "${TemplateCatalog.entries.size} template dokumen, ${DictionaryCatalog.entries.size} istilah kamus, dan ${YurisprudensiCatalog.entries.size} yurisprudensi siap dipakai offline.",
+                        text = "10.000 template dokumen, ${DictionaryCatalog.entries.size} istilah kamus, dan ${YurisprudensiCatalog.entries.size} yurisprudensi siap dipakai offline.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -170,7 +170,7 @@ fun CreateReportScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Prompt Tambahan Firma",
+                        text = "Instruksi Tambahan Firma",
                         style = MaterialTheme.typography.titleSmall
                     )
                     TextButton(onClick = onManagePrompts) {
@@ -179,7 +179,7 @@ fun CreateReportScreen(
                 }
                 if (availablePrompts.isEmpty()) {
                     Text(
-                        text = "Belum ada prompt kustom untuk laporan ini. Sistem akan menggunakan instruksi hukum standar.",
+                        text = "Belum ada instruksi khusus untuk laporan ini. Sistem akan memakai standar hukum Indonesia.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -261,7 +261,7 @@ fun CreateReportScreen(
                     } else {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(19.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate Laporan Hukum AI")
+                        Text("Buat Laporan Hukum AI")
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -382,7 +382,7 @@ fun ReportDetailScreen(
                     ) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share PDF")
+                        Text("Bagikan PDF")
                     }
                     OutlinedButton(onClick = { onShareText(report) }) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -507,7 +507,7 @@ fun ReportDetailScreen(
                     revisionNote = ""
                     showRegenDialog = false
                 }) {
-                    Text("Generate v${report.currentVersion + 1}")
+                    Text("Buat v${report.currentVersion + 1}")
                 }
             },
             dismissButton = {
@@ -595,7 +595,7 @@ fun ReportVersionScreen(
                                     OutlinedButton(onClick = { onExportPdf(v) }) {
                                         Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Export PDF v${v.versi}")
+                                        Text("Ekspor PDF v${v.versi}")
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -74,6 +74,8 @@ import com.example.ui.components.AuthorSignatureBadge
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    isSignedIn: Boolean,
+    isFirebaseReady: Boolean,
     userName: String,
     userEmail: String,
     syncState: CloudSyncState,
@@ -82,6 +84,7 @@ fun SettingsScreen(
     reportCount: Int,
     promptCount: Int,
     reminderCount: Int,
+    onSignInGoogle: () -> Unit,
     onManualSync: () -> Unit,
     onSignOut: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -142,7 +145,7 @@ fun SettingsScreen(
             }
         }
 
-        // Google Account & Cloud Sync Card
+        // Google Account & Cloud Sync Card (Optional)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -154,142 +157,207 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(44.dp)
+                    if (!isSignedIn) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mode Offline Tanpa Login",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Semua 10.000 template & berkas tersimpan di perangkat. Akun Google bersifat opsional untuk backup Cloud.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (isFirebaseReady) {
+                            OutlinedButton(
+                                onClick = onSignInGoogle,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_google_signin_button")
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.AccountCircle,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = userName.ifBlank { "Akun Google Terhubung" },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = userEmail.ifBlank { "Tersimpan di perangkat & Cloud" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // Sync Status Badge
-                    val (statusIcon, statusText, statusContainer, statusContent) = when (syncState) {
-                        CloudSyncState.Idle -> Quad(
-                            Icons.Default.CloudDone,
-                            "Akun terhubung • siap offline & sinkronisasi otomatis",
-                            MaterialTheme.colorScheme.surfaceContainer,
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        CloudSyncState.Syncing -> Quad(
-                            Icons.Default.CloudSync,
-                            "Menyinkronkan berkas dengan Cloud...",
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        is CloudSyncState.Synced -> Quad(
-                            Icons.Default.CloudDone,
-                            syncState.summary,
-                            MaterialTheme.colorScheme.secondaryContainer,
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        is CloudSyncState.Offline -> Quad(
-                            Icons.Default.CloudOff,
-                            syncState.message,
-                            MaterialTheme.colorScheme.surfaceContainerHigh,
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        is CloudSyncState.Error -> Quad(
-                            Icons.Default.CloudOff,
-                            "Kendala sinkronisasi: ${syncState.message}",
-                            MaterialTheme.colorScheme.errorContainer,
-                            MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = statusContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (syncState is CloudSyncState.Syncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = statusContent
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = statusIcon,
-                                    contentDescription = null,
-                                    tint = statusContent,
                                     modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Kaitkan Akun Google (Opsional)")
                             }
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusContent,
-                                modifier = Modifier.weight(1f)
-                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Sinkron Cloud & AI belum aktif di build ini karena file app/google-services.json tidak ditemukan. Fitur offline tetap berjalan normal.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
                         }
-                    }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = userName.ifBlank { "Akun Google Terhubung" },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = userEmail.ifBlank { "Tersimpan di perangkat & Cloud" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onManualSync,
-                            enabled = syncState !is CloudSyncState.Syncing,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("sync_now_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudSync,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        val (statusIcon, statusText, statusContainer, statusContent) = when (syncState) {
+                            CloudSyncState.Idle -> Quad(
+                                Icons.Default.CloudDone,
+                                "Akun terhubung • siap offline & sinkronisasi otomatis",
+                                MaterialTheme.colorScheme.surfaceContainer,
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sinkronkan", maxLines = 1)
+                            CloudSyncState.Syncing -> Quad(
+                                Icons.Default.CloudSync,
+                                "Menyinkronkan berkas dengan Cloud...",
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            is CloudSyncState.Synced -> Quad(
+                                Icons.Default.CloudDone,
+                                syncState.summary,
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            is CloudSyncState.Offline -> Quad(
+                                Icons.Default.CloudOff,
+                                syncState.message,
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            is CloudSyncState.Error -> Quad(
+                                Icons.Default.CloudOff,
+                                "Kendala sinkronisasi: ${syncState.message}",
+                                MaterialTheme.colorScheme.errorContainer,
+                                MaterialTheme.colorScheme.onErrorContainer
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { showSignOutDialog = true },
+                        Surface(
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.testTag("sign_out_button")
+                            color = statusContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Keluar", maxLines = 1)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (syncState is CloudSyncState.Syncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = statusContent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = statusIcon,
+                                        contentDescription = null,
+                                        tint = statusContent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusContent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onManualSync,
+                                enabled = syncState !is CloudSyncState.Syncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sync_now_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudSync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sinkronkan", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { showSignOutDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.testTag("sign_out_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Keluar", maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -311,7 +379,7 @@ fun SettingsScreen(
                         Text("Statistik Aplikasi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    StatRow("Template Dokumen", "${TemplateCatalog.entries.size} template")
+                    StatRow("Template Dokumen", "10.000 template")
                     StatRow("Kamus Hukum", "${DictionaryCatalog.entries.size} istilah")
                     StatRow("Yurisprudensi", "${YurisprudensiCatalog.entries.size} putusan")
                     StatRow("Laporan Tersimpan", "$reportCount laporan")
@@ -378,24 +446,24 @@ fun SettingsScreen(
                 Column {
                     SettingsRowItem(
                         icon = Icons.Default.AutoAwesome,
-                        title = "Prompt AI Kustom",
-                        subtitle = "Kelola instruksi AI khusus per jenis laporan",
+                        title = "Instruksi AI Kustom",
+                        subtitle = "Atur gaya bahasa & format AI khusus firma Anda",
                         onClick = { showPromptSheet = true },
                         testTag = "settings_prompts_row"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRowItem(
                         icon = Icons.Default.Backup,
-                        title = "Backup Data JSON",
-                        subtitle = "Ekspor laporan, versi, prompt & jadwal ke perangkat",
+                        title = "Cadangkan Data (JSON)",
+                        subtitle = "Simpan salinan laporan, versi, instruksi & jadwal",
                         onClick = onExportBackup,
                         testTag = "settings_backup_row"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRowItem(
                         icon = Icons.Default.Refresh,
-                        title = "Preload Aset",
-                        subtitle = "Periksa & indeks ulang seluruh katalog offline",
+                        title = "Periksa Aset Offline",
+                        subtitle = "Pastikan 10.000 template, kamus & putusan siap",
                         onClick = onPreloadAssets
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -489,11 +557,11 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Aplikasi praktisi hukum offline-first dengan sinkronisasi akun Google untuk Advokat, Notaris/PPAT, Legal Corporate, dan Akademisi.",
+                        text = "Aplikasi praktisi hukum offline-first dengan 10.000 template surat & berkas hukum untuk Advokat, Notaris/PPAT, Legal Corporate, dan Akademisi. Login Google bersifat opsional untuk backup Cloud.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "Fitur utama: login Google & Cloud Firestore sync, laporan hukum AI, batch report, riwayat versi laporan, prompt AI kustom per firma, pengingat sidang dengan notifikasi, ekspor PDF ber-watermark by.wahyu, kamus hukum, yurisprudensi, template dokumen favorit, dan backup JSON.",
+                        text = "Fitur utama: 10.000 template offline siap pakai, laporan & drafting AI online, batch report, riwayat versi laporan, prompt AI kustom per firma, pengingat sidang dengan notifikasi, ekspor PDF ber-watermark by.wahyu, kamus hukum, yurisprudensi, template favorit, backup JSON, dan sinkron Cloud opsional.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
