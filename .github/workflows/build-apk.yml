@@ -56,7 +56,7 @@ jobs:
             echo "Copied root google-services.json into app/google-services.json."
           fi
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           fi
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
@@ -77,13 +77,21 @@ jobs:
             echo "::warning::app/google-services.json is missing! Building APK in OFFLINE mode (10,000 templates, PDF, Room, Reminders active). To enable Firebase AI & optional Google Sync in GitHub APK builds, add app/google-services.json to this repo or set GitHub Secret GOOGLE_SERVICES_JSON."
           fi
 
-      - name: Build Debug APK & Run Unit Tests
+      - name: Build Debug APK
         run: |
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+            gradle assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Run Unit Tests
+        run: |
+          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          else
+            gradle :app:testDebugUnitTest --no-daemon --stacktrace
           fi
 
       - name: Verify APK output
