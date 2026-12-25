@@ -1,0 +1,301 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    function isValidPraktisi(value) {
+      return value is string && value in ['advokat', 'notaris', 'corporate', 'akademisi'];
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             isOptionalString(data, 'photoUrl', 500) &&
+             data.firmName is string && data.firmName.size() >= 1 && data.firmName.size() <= 120 &&
+             isValidPraktisi(data.defaultPraktisi) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReport(data, userId, reportId) {
+      return data.userId is string && data.userId == userId &&
+             data.syncId is string && isValidId(data.syncId) && data.syncId == reportId &&
+             data.reportTypeId is string && data.reportTypeId.size() >= 1 && data.reportTypeId.size() <= 80 &&
+             data.judul is string && data.judul.size() >= 1 && data.judul.size() <= 300 &&
+             isValidPraktisi(data.praktisi) &&
+             data.konten is string && data.konten.size() <= 200000 &&
+             data.sitasi is string && data.sitasi.size() <= 10000 &&
+             isOptionalString(data, 'klien', 200) &&
+             isOptionalString(data, 'nomorPerkara', 120) &&
+             data.createdAtLocal is string && data.createdAtLocal.size() >= 1 && data.createdAtLocal.size() <= 60 &&
+             data.status is string && data.status in ['FINAL', 'DRAFT'] &&
+             data.favorite is bool &&
+             data.currentVersion is int && data.currentVersion >= 1 && data.currentVersion <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVersion(data, userId, versionId) {
+      return data.userId is string && data.userId == userId &&
+             data.syncId is string && isValidId(data.syncId) && data.syncId == versionId &&
+             data.reportSyncId is string && isValidId(data.reportSyncId) &&
+             data.versi is int && data.versi >= 1 && data.versi <= 10000 &&
+             data.konten is string && data.konten.size() <= 200000 &&
+             data.sitasi is string && data.sitasi.size() <= 10000 &&
+             isOptionalString(data, 'promptDigunakan', 10000) &&
+             isOptionalString(data, 'catatanRevisi', 500) &&
+             data.createdAtLocal is string && data.createdAtLocal.size() >= 1 && data.createdAtLocal.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrompt(data, userId, promptId) {
+      return data.userId is string && data.userId == userId &&
+             data.syncId is string && isValidId(data.syncId) && data.syncId == promptId &&
+             data.reportTypeId is string && data.reportTypeId.size() >= 1 && data.reportTypeId.size() <= 80 &&
+             data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150 &&
+             isOptionalString(data, 'firma', 120) &&
+             data.promptTeks is string && data.promptTeks.size() >= 1 && data.promptTeks.size() <= 10000 &&
+             isOptionalString(data, 'catatan', 1000) &&
+             data.defaultPrompt is bool &&
+             data.createdAtLocal is string && data.createdAtLocal.size() >= 1 && data.createdAtLocal.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReminder(data, userId, reminderId) {
+      return data.userId is string && data.userId == userId &&
+             data.syncId is string && isValidId(data.syncId) && data.syncId == reminderId &&
+             data.judul is string && data.judul.size() >= 1 && data.judul.size() <= 200 &&
+             isOptionalString(data, 'deskripsi', 1000) &&
+             data.tanggal is string && data.tanggal.size() >= 1 && data.tanggal.size() <= 30 &&
+             data.waktu is string && data.waktu.size() >= 1 && data.waktu.size() <= 20 &&
+             data.triggerAtMillis is int && data.triggerAtMillis >= 0 &&
+             data.notificationId is int && data.notificationId >= 0 &&
+             data.aktif is bool &&
+             data.createdAtLocal is string && data.createdAtLocal.size() >= 1 && data.createdAtLocal.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFavoriteTemplate(data, userId, templateId) {
+      return data.userId is string && data.userId == userId &&
+             data.templateId is string && isValidId(data.templateId) && data.templateId == templateId &&
+             data.addedAtLocal is string && data.addedAtLocal.size() >= 1 && data.addedAtLocal.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User Profile (PII isolated strictly to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'firmName', 'defaultPraktisi', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'firmName', 'defaultPraktisi', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'firmName', 'defaultPraktisi', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Legal Reports
+      match /reports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'syncId', 'reportTypeId', 'judul', 'praktisi',
+                           'konten', 'sitasi', 'createdAtLocal', 'status', 'favorite',
+                           'currentVersion', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'syncId', 'reportTypeId', 'judul', 'praktisi',
+                           'konten', 'sitasi', 'klien', 'nomorPerkara', 'createdAtLocal',
+                           'status', 'favorite', 'currentVersion', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidReport(incoming(), userId, reportId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidReport(incoming(), userId, reportId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syncId == existing().syncId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtLocal == existing().createdAtLocal &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'reportTypeId', 'judul', 'praktisi', 'konten', 'sitasi',
+                           'klien', 'nomorPerkara', 'status', 'favorite', 'currentVersion', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+
+      // 3. Report Versions
+      match /versions/{versionId} {
+        allow get: if isOwner(userId) && isValidId(versionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(versionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'syncId', 'reportSyncId', 'versi',
+                           'konten', 'sitasi', 'createdAtLocal', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'syncId', 'reportSyncId', 'versi', 'konten',
+                           'sitasi', 'promptDigunakan', 'catatanRevisi', 'createdAtLocal',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVersion(incoming(), userId, versionId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(versionId) &&
+                         isValidVersion(incoming(), userId, versionId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syncId == existing().syncId &&
+                         incoming().reportSyncId == existing().reportSyncId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtLocal == existing().createdAtLocal &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'versi', 'konten', 'sitasi', 'promptDigunakan', 'catatanRevisi', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(versionId);
+      }
+
+      // 4. Custom AI Prompts
+      match /prompts/{promptId} {
+        allow get: if isOwner(userId) && isValidId(promptId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(promptId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'syncId', 'reportTypeId', 'nama', 'promptTeks',
+                           'defaultPrompt', 'createdAtLocal', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'syncId', 'reportTypeId', 'nama', 'firma',
+                           'promptTeks', 'catatan', 'defaultPrompt', 'createdAtLocal',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPrompt(incoming(), userId, promptId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(promptId) &&
+                         isValidPrompt(incoming(), userId, promptId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syncId == existing().syncId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtLocal == existing().createdAtLocal &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'reportTypeId', 'nama', 'firma', 'promptTeks', 'catatan', 'defaultPrompt', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(promptId);
+      }
+
+      // 5. Court Reminders
+      match /reminders/{reminderId} {
+        allow get: if isOwner(userId) && isValidId(reminderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'syncId', 'judul', 'tanggal', 'waktu',
+                           'triggerAtMillis', 'notificationId', 'aktif', 'createdAtLocal',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'syncId', 'judul', 'deskripsi', 'tanggal', 'waktu',
+                           'triggerAtMillis', 'notificationId', 'aktif', 'createdAtLocal',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidReminder(incoming(), userId, reminderId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         isValidReminder(incoming(), userId, reminderId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syncId == existing().syncId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtLocal == existing().createdAtLocal &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'judul', 'deskripsi', 'tanggal', 'waktu', 'triggerAtMillis',
+                           'notificationId', 'aktif', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(reminderId);
+      }
+
+      // 6. Favorite Document Templates
+      match /favorite_templates/{templateId} {
+        allow get: if isOwner(userId) && isValidId(templateId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(templateId) &&
+                         incoming().keys().hasAll(['userId', 'templateId', 'addedAtLocal', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'templateId', 'addedAtLocal', 'createdAt', 'updatedAt']) &&
+                         isValidFavoriteTemplate(incoming(), userId, templateId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(templateId) &&
+                         isValidFavoriteTemplate(incoming(), userId, templateId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().templateId == existing().templateId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['addedAtLocal', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(templateId);
+      }
+    }
+  }
+}

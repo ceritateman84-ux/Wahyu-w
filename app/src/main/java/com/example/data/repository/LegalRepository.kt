@@ -6,10 +6,13 @@ import com.example.data.local.LegalReportEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.ReportPromptEntity
 import com.example.data.local.ReportVersionEntity
+import com.example.data.local.newSyncId
 import com.example.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 
 class LegalRepository(private val dao: LegalDao) {
+    val legalDao: LegalDao get() = dao
+
     // Reports
     val allReports: Flow<List<LegalReportEntity>> = dao.observeAllReports()
 
@@ -27,36 +30,39 @@ class LegalRepository(private val dao: LegalDao) {
         nomorPerkara: String?,
         promptDigunakan: String? = null,
         catatanRevisi: String? = "Versi awal"
-    ): Long {
+    ): Pair<LegalReportEntity, ReportVersionEntity> {
         val now = DateUtils.nowTimestamp()
         val sitasiStr = sitasi.joinToString("|")
-        val reportId = dao.insertReport(
-            LegalReportEntity(
-                reportTypeId = reportTypeId,
-                judul = judul,
-                praktisi = praktisi,
-                konten = konten,
-                sitasi = sitasiStr,
-                klien = klien?.takeIf { it.isNotBlank() },
-                nomorPerkara = nomorPerkara?.takeIf { it.isNotBlank() },
-                createdAt = now,
-                status = "FINAL",
-                isFavorite = false,
-                currentVersion = 1
-            )
+        val reportSyncId = newSyncId()
+        val versionSyncId = newSyncId()
+        val reportEntity = LegalReportEntity(
+            syncId = reportSyncId,
+            reportTypeId = reportTypeId,
+            judul = judul,
+            praktisi = praktisi,
+            konten = konten,
+            sitasi = sitasiStr,
+            klien = klien?.takeIf { it.isNotBlank() },
+            nomorPerkara = nomorPerkara?.takeIf { it.isNotBlank() },
+            createdAt = now,
+            status = "FINAL",
+            isFavorite = false,
+            currentVersion = 1
         )
-        dao.insertVersion(
-            ReportVersionEntity(
-                reportId = reportId,
-                versi = 1,
-                konten = konten,
-                sitasi = sitasiStr,
-                promptDigunakan = promptDigunakan,
-                catatanRevisi = catatanRevisi,
-                createdAt = now
-            )
+        val reportId = dao.insertReport(reportEntity)
+        val versionEntity = ReportVersionEntity(
+            syncId = versionSyncId,
+            reportSyncId = reportSyncId,
+            reportId = reportId,
+            versi = 1,
+            konten = konten,
+            sitasi = sitasiStr,
+            promptDigunakan = promptDigunakan,
+            catatanRevisi = catatanRevisi,
+            createdAt = now
         )
-        return reportId
+        val versionId = dao.insertVersion(versionEntity)
+        return reportEntity.copy(id = reportId) to versionEntity.copy(id = versionId)
     }
 
     suspend fun saveNewVersion(
@@ -65,33 +71,41 @@ class LegalRepository(private val dao: LegalDao) {
         sitasi: List<String>,
         promptDigunakan: String? = null,
         catatanRevisi: String? = null
-    ): Int {
+    ): Triple<Int, LegalReportEntity?, ReportVersionEntity> {
+        val parentReport = dao.getReportById(reportId)
+        val reportSyncId = parentReport?.syncId ?: "local_r_$reportId"
         val existing = dao.getVersionsForReportOnce(reportId)
         val nextVersion = (existing.maxOfOrNull { it.versi } ?: 0) + 1
         val now = DateUtils.nowTimestamp()
         val sitasiStr = sitasi.joinToString("|")
-        dao.insertVersion(
-            ReportVersionEntity(
-                reportId = reportId,
-                versi = nextVersion,
-                konten = konten,
-                sitasi = sitasiStr,
-                promptDigunakan = promptDigunakan,
-                catatanRevisi = catatanRevisi?.takeIf { it.isNotBlank() } ?: "Revisi v$nextVersion",
-                createdAt = now
-            )
+        val versionEntity = ReportVersionEntity(
+            syncId = newSyncId(),
+            reportSyncId = reportSyncId,
+            reportId = reportId,
+            versi = nextVersion,
+            konten = konten,
+            sitasi = sitasiStr,
+            promptDigunakan = promptDigunakan,
+            catatanRevisi = catatanRevisi?.takeIf { it.isNotBlank() } ?: "Revisi v$nextVersion",
+            createdAt = now
         )
+        val versionId = dao.insertVersion(versionEntity)
         dao.updateReportContentAndVersion(reportId, konten, sitasiStr, nextVersion)
-        return nextVersion
+        val updatedReport = dao.getReportById(reportId)
+        return Triple(nextVersion, updatedReport, versionEntity.copy(id = versionId))
     }
 
-    suspend fun toggleFavorite(report: LegalReportEntity) {
-        dao.setReportFavorite(report.id, !report.isFavorite)
+    suspend fun toggleFavorite(report: LegalReportEntity): LegalReportEntity {
+        val next = !report.isFavorite
+        dao.setReportFavorite(report.id, next)
+        return report.copy(isFavorite = next)
     }
 
-    suspend fun deleteReport(reportId: Long) {
+    suspend fun deleteReport(reportId: Long): LegalReportEntity? {
+        val existing = dao.getReportById(reportId)
         dao.deleteVersionsForReport(reportId)
         dao.deleteReport(reportId)
+        return existing
     }
 
     // Versions
@@ -109,21 +123,31 @@ class LegalRepository(private val dao: LegalDao) {
     suspend fun getDefaultPromptForType(typeId: String): ReportPromptEntity? =
         dao.getDefaultPromptForType(typeId)
 
+    suspend fun getPromptById(id: Long): ReportPromptEntity? = dao.getPromptById(id)
+
     suspend fun getAllPromptsOnce(): List<ReportPromptEntity> = dao.getAllPromptsOnce()
 
-    suspend fun savePrompt(prompt: ReportPromptEntity): Long {
+    suspend fun savePrompt(prompt: ReportPromptEntity): ReportPromptEntity {
         if (prompt.isDefault) {
             dao.clearDefaultPromptsForType(prompt.reportTypeId)
         }
         return if (prompt.id == 0L) {
-            dao.insertPrompt(prompt)
+            val saved = prompt.copy(syncId = prompt.syncId.ifBlank { newSyncId() })
+            val id = dao.insertPrompt(saved)
+            saved.copy(id = id)
         } else {
-            dao.updatePrompt(prompt)
-            prompt.id
+            val existing = dao.getPromptById(prompt.id)
+            val saved = prompt.copy(syncId = existing?.syncId ?: prompt.syncId.ifBlank { newSyncId() })
+            dao.updatePrompt(saved)
+            saved
         }
     }
 
-    suspend fun deletePrompt(id: Long) = dao.deletePrompt(id)
+    suspend fun deletePrompt(id: Long): ReportPromptEntity? {
+        val existing = dao.getPromptById(id)
+        dao.deletePrompt(id)
+        return existing
+    }
 
     // Reminders
     val allReminders: Flow<List<ReminderEntity>> = dao.observeAllReminders()
@@ -132,11 +156,24 @@ class LegalRepository(private val dao: LegalDao) {
 
     suspend fun getActiveRemindersOnce(): List<ReminderEntity> = dao.getActiveRemindersOnce()
 
-    suspend fun saveReminder(reminder: ReminderEntity): Long = dao.insertReminder(reminder)
+    suspend fun getReminderById(id: Long): ReminderEntity? = dao.getReminderById(id)
 
-    suspend fun setReminderActive(id: Long, active: Boolean) = dao.setReminderActive(id, active)
+    suspend fun saveReminder(reminder: ReminderEntity): ReminderEntity {
+        val saved = reminder.copy(syncId = reminder.syncId.ifBlank { newSyncId() })
+        val id = dao.insertReminder(saved)
+        return saved.copy(id = id)
+    }
 
-    suspend fun deleteReminder(id: Long) = dao.deleteReminder(id)
+    suspend fun setReminderActive(id: Long, active: Boolean): ReminderEntity? {
+        dao.setReminderActive(id, active)
+        return dao.getReminderById(id)
+    }
+
+    suspend fun deleteReminder(id: Long): ReminderEntity? {
+        val existing = dao.getReminderById(id)
+        dao.deleteReminder(id)
+        return existing
+    }
 
     // Favorite Templates
     val favoriteTemplateIds: Flow<List<String>> = dao.observeFavoriteTemplateIds()
@@ -144,9 +181,10 @@ class LegalRepository(private val dao: LegalDao) {
     suspend fun getAllFavoriteTemplatesOnce(): List<FavoriteTemplateEntity> =
         dao.getAllFavoriteTemplatesOnce()
 
-    suspend fun toggleFavoriteTemplate(templateId: String, currentlyFavorite: Boolean) {
-        if (currentlyFavorite) {
+    suspend fun toggleFavoriteTemplate(templateId: String, currentlyFavorite: Boolean): Boolean {
+        return if (currentlyFavorite) {
             dao.deleteFavoriteTemplate(templateId)
+            false
         } else {
             dao.insertFavoriteTemplate(
                 FavoriteTemplateEntity(
@@ -154,6 +192,7 @@ class LegalRepository(private val dao: LegalDao) {
                     addedAt = DateUtils.nowTimestamp()
                 )
             )
+            true
         }
     }
 }

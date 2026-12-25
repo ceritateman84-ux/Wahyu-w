@@ -1,10 +1,10 @@
 package com.example
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -37,24 +37,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.signOut
 import com.example.data.catalog.ReportCatalog
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.UserPrefs
+import com.example.data.remote.CloudSyncRepository
 import com.example.firebase.configureAppCheck
 import com.example.notifications.NotificationHelper
+import com.example.ui.CloudSyncState
 import com.example.ui.LegalViewModel
 import com.example.ui.MainTab
 import com.example.ui.SubScreen
 import com.example.ui.components.AuthorSignatureBadge
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BatchProgressScreen
 import com.example.ui.screens.BatchReportScreen
 import com.example.ui.screens.CreateReportScreen
@@ -68,11 +83,13 @@ import com.example.ui.screens.ReportVersionScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LegalAssistantTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: LegalViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -85,15 +102,82 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val prefs by viewModel.userPrefs.collectAsState()
+            val prefsRepo = remember(applicationContext) {
+                UserPreferencesRepository(applicationContext)
+            }
+            val prefs by prefsRepo.userPrefsFlow.collectAsState(initial = UserPrefs())
             LegalAssistantTheme(darkTheme = prefs.darkMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    LegalAssistantApp(viewModel = viewModel)
+                    AppContent(application = application)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppContent(application: Application) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onUnauthenticated = { },
+                scope = scope
+            )
+        }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            val cloudSyncRepo = remember(application) { CloudSyncRepository(application) }
+            val vm: LegalViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        LegalViewModel(
+                            app = application,
+                            currentUser = user,
+                            cloudSyncRepo = cloudSyncRepo
+                        )
+                    }
+                }
+            )
+            LegalAssistantApp(
+                viewModel = vm,
+                currentUser = user,
+                onSignOut = {
+                    signOut(
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onSignOutComplete = { currentUser = null }
+                    )
+                }
+            )
         }
     }
 }
@@ -113,7 +197,11 @@ private val mainDestinations = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LegalAssistantApp(viewModel: LegalViewModel) {
+private fun LegalAssistantApp(
+    viewModel: LegalViewModel,
+    currentUser: FirebaseUser,
+    onSignOut: () -> Unit
+) {
     val prefs by viewModel.userPrefs.collectAsState()
     val reports by viewModel.reports.collectAsState()
     val prompts by viewModel.prompts.collectAsState()
@@ -122,6 +210,7 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
     val selectedTab by viewModel.selectedTab.collectAsState()
     val backStack by viewModel.backStack.collectAsState()
     val aiGenState by viewModel.aiGenState.collectAsState()
+    val syncState by viewModel.syncState.collectAsState()
     val batchItems by viewModel.batchItems.collectAsState()
     val batchFinished by viewModel.batchFinished.collectAsState()
     val activeReportDetail by viewModel.activeReportDetail.collectAsState()
@@ -136,6 +225,13 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
     }
 
     val topScreen = backStack.lastOrNull()
+    val syncLabel = when (syncState) {
+        CloudSyncState.Idle -> "Cloud siap"
+        CloudSyncState.Syncing -> "Sinkronisasi..."
+        is CloudSyncState.Synced -> "Tersinkron"
+        is CloudSyncState.Offline -> "Offline siap"
+        is CloudSyncState.Error -> "Perlu sinkron"
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (topScreen != null) {
@@ -381,6 +477,9 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                                         it.aktif && it.triggerAtMillis > System.currentTimeMillis()
                                     },
                                     firmName = prefs.firmName,
+                                    userEmail = currentUser.email.orEmpty(),
+                                    syncLabel = syncLabel,
+                                    onOpenAccount = { viewModel.selectTab(MainTab.SETTINGS) },
                                     onSelectPraktisi = { viewModel.setDefaultPraktisi(it) },
                                     onOpenCreateReport = { type ->
                                         viewModel.resetAiState()
@@ -432,11 +531,16 @@ private fun LegalAssistantApp(viewModel: LegalViewModel) {
                                 )
 
                                 MainTab.SETTINGS -> SettingsScreen(
+                                    userName = currentUser.displayName.orEmpty(),
+                                    userEmail = currentUser.email.orEmpty(),
+                                    syncState = syncState,
                                     darkMode = prefs.darkMode,
                                     firmName = prefs.firmName,
                                     reportCount = reports.size,
                                     promptCount = prompts.size,
                                     reminderCount = reminders.size,
+                                    onManualSync = { viewModel.triggerCloudSync(showToast = true) },
+                                    onSignOut = onSignOut,
                                     onToggleDarkMode = { viewModel.setDarkMode(it) },
                                     onUpdateFirmName = { viewModel.setFirmName(it) },
                                     onOpenPromptManager = { type ->

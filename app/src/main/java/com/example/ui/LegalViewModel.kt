@@ -2,7 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.LegalAiService
 import com.example.data.catalog.DictionaryCatalog
@@ -17,11 +17,13 @@ import com.example.data.local.ReportPromptEntity
 import com.example.data.local.ReportVersionEntity
 import com.example.data.local.UserPrefs
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.LegalRepository
 import com.example.export.BackupService
 import com.example.export.ReportShareService
 import com.example.notifications.NotificationHelper
 import com.example.util.DateUtils
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -74,6 +76,14 @@ sealed interface AiGenState {
     data class Error(val message: String) : AiGenState
 }
 
+sealed interface CloudSyncState {
+    data object Idle : CloudSyncState
+    data object Syncing : CloudSyncState
+    data class Synced(val summary: String) : CloudSyncState
+    data class Offline(val message: String) : CloudSyncState
+    data class Error(val message: String) : CloudSyncState
+}
+
 enum class BatchStatus { PENDING, RUNNING, DONE, FAILED }
 
 data class BatchItemUi(
@@ -84,10 +94,14 @@ data class BatchItemUi(
     val error: String? = null
 )
 
-class LegalViewModel(application: Application) : AndroidViewModel(application) {
-    private val db = LegalDatabase.getInstance(application)
+class LegalViewModel(
+    private val app: Application,
+    val currentUser: FirebaseUser,
+    private val cloudSyncRepo: CloudSyncRepository
+) : ViewModel() {
+    private val db = LegalDatabase.getInstance(app)
     private val repository = LegalRepository(db.legalDao())
-    private val prefsRepo = UserPreferencesRepository(application)
+    private val prefsRepo = UserPreferencesRepository(app)
     private val aiService = LegalAiService()
 
     val userPrefs: StateFlow<UserPrefs> = prefsRepo.userPrefsFlow.stateIn(
@@ -129,6 +143,9 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiGenState = MutableStateFlow<AiGenState>(AiGenState.Idle)
     val aiGenState: StateFlow<AiGenState> = _aiGenState.asStateFlow()
 
+    private val _syncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Idle)
+    val syncState: StateFlow<CloudSyncState> = _syncState.asStateFlow()
+
     private val _batchItems = MutableStateFlow<List<BatchItemUi>>(emptyList())
     val batchItems: StateFlow<List<BatchItemUi>> = _batchItems.asStateFlow()
 
@@ -143,7 +160,65 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
 
     private var activeGenJob: Job? = null
     private var activeBatchJob: Job? = null
+    private var activeSyncJob: Job? = null
     private val notifCounter = AtomicInteger((System.currentTimeMillis() % 100_000L).toInt())
+
+    init {
+        // Initial non-blocking sync when signed in; falls back gracefully when offline
+        triggerCloudSync(showToast = false)
+    }
+
+    fun triggerCloudSync(showToast: Boolean = true) {
+        if (activeSyncJob?.isActive == true) return
+        activeSyncJob = viewModelScope.launch {
+            if (!cloudSyncRepo.isOnline()) {
+                val msg = "Mode offline aktif • berkas tersimpan di perangkat"
+                _syncState.value = CloudSyncState.Offline(msg)
+                if (showToast) emitMessage(msg)
+                return@launch
+            }
+            _syncState.value = CloudSyncState.Syncing
+            val result = cloudSyncRepo.syncWithRoom(
+                dao = repository.legalDao,
+                user = currentUser,
+                firmName = userPrefs.value.firmName,
+                defaultPraktisi = userPrefs.value.defaultPraktisi
+            )
+            result.onSuccess { summary ->
+                if (summary.offlineQueued) {
+                    val msg = "Mode offline • perubahan diantrekan otomatis"
+                    _syncState.value = CloudSyncState.Offline(msg)
+                    if (showToast) emitMessage(msg)
+                } else {
+                    val detail = when {
+                        summary.uploadedCount > 0 && summary.downloadedCount > 0 ->
+                            "Tersinkron (${summary.uploadedCount} unggah, ${summary.downloadedCount} unduh)"
+                        summary.uploadedCount > 0 -> "Tersinkron (${summary.uploadedCount} berkas diunggah)"
+                        summary.downloadedCount > 0 -> "Tersinkron (${summary.downloadedCount} berkas dipulihkan)"
+                        else -> "Semua berkas sudah tersinkron • ${DateUtils.nowTimestamp()}"
+                    }
+                    _syncState.value = CloudSyncState.Synced(detail)
+                    if (showToast) emitMessage(detail)
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gagal menyinkronkan ke Cloud"
+                _syncState.value = CloudSyncState.Error(msg)
+                if (showToast) emitMessage("Sinkronisasi gagal: $msg")
+            }
+        }
+    }
+
+    private fun pushInBackground(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Background cloud sync deferred: ${e.message}")
+            }
+        }
+    }
 
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
@@ -189,11 +264,19 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setFirmName(name)
             emitMessage("Nama firma diperbarui")
+            pushInBackground {
+                cloudSyncRepo.upsertUserProfile(currentUser, name, userPrefs.value.defaultPraktisi)
+            }
         }
     }
 
     fun setDefaultPraktisi(id: String) {
-        viewModelScope.launch { prefsRepo.setDefaultPraktisi(id) }
+        viewModelScope.launch {
+            prefsRepo.setDefaultPraktisi(id)
+            pushInBackground {
+                cloudSyncRepo.upsertUserProfile(currentUser, userPrefs.value.firmName, id)
+            }
+        }
     }
 
     fun observeVersions(reportId: Long): Flow<List<ReportVersionEntity>> =
@@ -235,7 +318,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                     values.values.firstOrNull { it.isNotBlank() }?.take(36) ?: "Klien"
                 }
                 val judul = "${type.nama} — $titleSuffix"
-                val reportId = repository.saveNewReport(
+                val (savedReport, savedVersion) = repository.saveNewReport(
                     reportTypeId = type.id,
                     judul = judul,
                     praktisi = praktisi,
@@ -246,13 +329,15 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                     promptDigunakan = generated.promptDigunakan,
                     catatanRevisi = "Versi awal (v1)"
                 )
-                val saved = repository.getReportById(reportId)
-                _activeReportDetail.value = saved
-                _aiGenState.value = AiGenState.Success(reportId, 1)
+                _activeReportDetail.value = savedReport
+                _aiGenState.value = AiGenState.Success(savedReport.id, 1)
                 emitMessage("Laporan tersimpan (versi 1)")
-                // Replace CreateReport with ReportDetail so back returns to previous hub
+                pushInBackground {
+                    cloudSyncRepo.pushReport(savedReport, isNew = true)
+                    cloudSyncRepo.pushVersion(savedVersion, isNew = true)
+                }
                 val withoutCreate = _backStack.value.dropLastWhile { it is SubScreen.CreateReport }
-                _backStack.value = withoutCreate + SubScreen.ReportDetail(reportId)
+                _backStack.value = withoutCreate + SubScreen.ReportDetail(savedReport.id)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI generation timed out", e)
                 _aiGenState.value = AiGenState.Error("Waktu pembuatan habis. Silakan coba lagi.")
@@ -293,16 +378,20 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                     customPromptText = defaultPrompt,
                     revisionNote = revisionNote.ifBlank { "Tingkatkan ketajaman analisis hukum dan perkuat dasar pasal." }
                 )
-                val newVersion = repository.saveNewVersion(
+                val (newVersion, updatedReport, newVersionEntity) = repository.saveNewVersion(
                     reportId = report.id,
                     konten = generated.konten,
                     sitasi = generated.sitasi,
                     promptDigunakan = generated.promptDigunakan,
                     catatanRevisi = revisionNote.ifBlank { "Regenerate AI" }
                 )
-                _activeReportDetail.value = repository.getReportById(report.id)
+                _activeReportDetail.value = updatedReport
                 _aiGenState.value = AiGenState.Success(report.id, newVersion)
                 emitMessage("Berhasil menyimpan versi v$newVersion")
+                pushInBackground {
+                    if (updatedReport != null) cloudSyncRepo.pushReport(updatedReport, isNew = false)
+                    cloudSyncRepo.pushVersion(newVersionEntity, isNew = true)
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Regenerate timed out", e)
                 _aiGenState.value = AiGenState.Error("Waktu pembuatan revisi habis. Silakan coba lagi.")
@@ -363,7 +452,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                         customPromptText = defaultPrompt
                     )
                     val suffix = klien.ifBlank { "Batch" }
-                    val reportId = repository.saveNewReport(
+                    val (savedReport, savedVersion) = repository.saveNewReport(
                         reportTypeId = type.id,
                         judul = "${type.nama} — $suffix",
                         praktisi = praktisi,
@@ -374,7 +463,11 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                         promptDigunakan = generated.promptDigunakan,
                         catatanRevisi = "Batch Report (v1)"
                     )
-                    mutable[i] = item.copy(status = BatchStatus.DONE, savedReportId = reportId)
+                    pushInBackground {
+                        cloudSyncRepo.pushReport(savedReport, isNew = true)
+                        cloudSyncRepo.pushVersion(savedVersion, isNew = true)
+                    }
+                    mutable[i] = item.copy(status = BatchStatus.DONE, savedReportId = savedReport.id)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -394,21 +487,25 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFavorite(report: LegalReportEntity) {
         viewModelScope.launch {
-            repository.toggleFavorite(report)
+            val updated = repository.toggleFavorite(report)
             if (_activeReportDetail.value?.id == report.id) {
-                _activeReportDetail.value = report.copy(isFavorite = !report.isFavorite)
+                _activeReportDetail.value = updated
             }
-            emitMessage(if (report.isFavorite) "Dihapus dari favorit" else "Ditambahkan ke favorit")
+            emitMessage(if (updated.isFavorite) "Ditambahkan ke favorit" else "Dihapus dari favorit")
+            pushInBackground { cloudSyncRepo.pushReport(updated, isNew = false) }
         }
     }
 
     fun deleteReport(reportId: Long) {
         viewModelScope.launch {
-            repository.deleteReport(reportId)
+            val deleted = repository.deleteReport(reportId)
             if (_activeReportDetail.value?.id == reportId) {
                 _activeReportDetail.value = null
             }
             emitMessage("Laporan dihapus")
+            if (deleted != null) {
+                pushInBackground { cloudSyncRepo.deleteReport(deleted.syncId) }
+            }
         }
     }
 
@@ -422,7 +519,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         isDefault: Boolean
     ) {
         viewModelScope.launch {
-            repository.savePrompt(
+            val saved = repository.savePrompt(
                 ReportPromptEntity(
                     id = existingId,
                     reportTypeId = reportTypeId,
@@ -435,29 +532,32 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             emitMessage("Prompt kustom disimpan")
+            pushInBackground { cloudSyncRepo.pushPrompt(saved, isNew = existingId == 0L) }
             popScreen()
         }
     }
 
     fun deletePrompt(promptId: Long) {
         viewModelScope.launch {
-            repository.deletePrompt(promptId)
+            val deleted = repository.deletePrompt(promptId)
             emitMessage("Prompt dihapus")
+            if (deleted != null) {
+                pushInBackground { cloudSyncRepo.deletePrompt(deleted.syncId) }
+            }
         }
     }
 
     fun addReminder(judul: String, deskripsi: String, triggerAtMillis: Long, waktuLabel: String) {
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
             val notifId = notifCounter.incrementAndGet().let { if (it <= 0) 1 else it }
             val scheduled = NotificationHelper.scheduleReminder(
-                context = ctx,
+                context = app,
                 notificationId = notifId,
                 title = judul.trim(),
                 description = deskripsi.trim(),
                 triggerAtMillis = triggerAtMillis
             )
-            repository.saveReminder(
+            val saved = repository.saveReminder(
                 ReminderEntity(
                     judul = judul.trim(),
                     deskripsi = deskripsi.trim().ifBlank { null },
@@ -469,6 +569,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                     createdAt = DateUtils.nowTimestamp()
                 )
             )
+            pushInBackground { cloudSyncRepo.pushReminder(saved, isNew = true) }
             emitMessage(
                 if (scheduled) "Pengingat sidang dijadwalkan"
                 else "Pengingat tersimpan (waktu telah lewat)"
@@ -478,12 +579,11 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleReminder(reminder: ReminderEntity) {
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
             val nextActive = !reminder.aktif
-            repository.setReminderActive(reminder.id, nextActive)
+            val updated = repository.setReminderActive(reminder.id, nextActive)
             if (nextActive && reminder.triggerAtMillis > System.currentTimeMillis()) {
                 NotificationHelper.scheduleReminder(
-                    context = ctx,
+                    context = app,
                     notificationId = reminder.notificationId,
                     title = reminder.judul,
                     description = reminder.deskripsi.orEmpty(),
@@ -491,32 +591,39 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 emitMessage("Pengingat diaktifkan kembali")
             } else {
-                NotificationHelper.cancelReminder(ctx, reminder.notificationId)
+                NotificationHelper.cancelReminder(app, reminder.notificationId)
                 emitMessage("Pengingat dinonaktifkan")
+            }
+            if (updated != null) {
+                pushInBackground { cloudSyncRepo.pushReminder(updated, isNew = false) }
             }
         }
     }
 
     fun deleteReminder(reminder: ReminderEntity) {
         viewModelScope.launch {
-            NotificationHelper.cancelReminder(getApplication(), reminder.notificationId)
-            repository.deleteReminder(reminder.id)
+            NotificationHelper.cancelReminder(app, reminder.notificationId)
+            val deleted = repository.deleteReminder(reminder.id)
             emitMessage("Pengingat dihapus")
+            if (deleted != null) {
+                pushInBackground { cloudSyncRepo.deleteReminder(deleted.syncId) }
+            }
         }
     }
 
     fun toggleFavoriteTemplate(templateId: String) {
         viewModelScope.launch {
             val isFav = favoriteTemplateIds.value.contains(templateId)
-            repository.toggleFavoriteTemplate(templateId, isFav)
-            emitMessage(if (isFav) "Template dihapus dari favorit" else "Template difavoritkan")
+            val nowFav = repository.toggleFavoriteTemplate(templateId, isFav)
+            emitMessage(if (nowFav) "Template difavoritkan" else "Template dihapus dari favorit")
+            pushInBackground { cloudSyncRepo.setFavoriteTemplate(templateId, nowFav) }
         }
     }
 
     fun exportBackup() {
         viewModelScope.launch {
             val result = BackupService.exportAndShareJsonBackup(
-                context = getApplication(),
+                context = app,
                 repository = repository,
                 firmName = userPrefs.value.firmName
             )
@@ -531,7 +638,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
 
     fun shareReportPdf(report: LegalReportEntity) {
         val result = ReportShareService.shareReportPdf(
-            context = getApplication(),
+            context = app,
             report = report,
             firma = userPrefs.value.firmName
         )
@@ -549,7 +656,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
         version: ReportVersionEntity
     ) {
         val result = ReportShareService.exportAndSharePdf(
-            context = getApplication(),
+            context = app,
             judul = "$reportJudul v${version.versi}",
             praktisi = praktisi,
             klien = klien,
@@ -568,7 +675,7 @@ class LegalViewModel(application: Application) : AndroidViewModel(application) {
 
     fun shareReportText(report: LegalReportEntity) {
         val result = ReportShareService.shareText(
-            context = getApplication(),
+            context = app,
             judul = report.judul,
             praktisi = report.praktisi,
             konten = report.konten,

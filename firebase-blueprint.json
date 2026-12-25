@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated practitioner profile and synced app preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Google account display name." },
+        "email": { "type": "string", "description": "Google account email address." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "firmName": { "type": "string", "description": "Firm or legal office name used in PDF watermarks." },
+        "defaultPraktisi": {
+          "type": "string",
+          "enum": ["advokat", "notaris", "corporate", "akademisi"],
+          "description": "Default practitioner role."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "email", "firmName", "defaultPraktisi", "createdAt", "updatedAt"]
+    },
+    "LegalReport": {
+      "title": "Legal Report",
+      "description": "AI-generated or saved Indonesian legal report synced for the practitioner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "syncId": { "type": "string", "description": "Stable client document identifier matching Firestore doc ID." },
+        "reportTypeId": { "type": "string", "description": "Catalog ID of the report type." },
+        "judul": { "type": "string", "description": "Report title." },
+        "praktisi": {
+          "type": "string",
+          "enum": ["advokat", "notaris", "corporate", "akademisi"],
+          "description": "Practitioner role."
+        },
+        "konten": { "type": "string", "description": "Full text content of the current report version." },
+        "sitasi": { "type": "string", "description": "Pipe-delimited legal citations." },
+        "klien": { "type": "string", "description": "Optional client name." },
+        "nomorPerkara": { "type": "string", "description": "Optional case or deed number." },
+        "createdAtLocal": { "type": "string", "description": "Display timestamp string from device." },
+        "status": { "type": "string", "enum": ["FINAL", "DRAFT"], "description": "Report status." },
+        "favorite": { "type": "boolean", "description": "Whether the report is bookmarked as favorite." },
+        "currentVersion": { "type": "integer", "description": "Latest version number." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "syncId",
+        "reportTypeId",
+        "judul",
+        "praktisi",
+        "konten",
+        "sitasi",
+        "createdAtLocal",
+        "status",
+        "favorite",
+        "currentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReportVersion": {
+      "title": "Report Version",
+      "description": "Historical revision snapshot of a legal report.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "syncId": { "type": "string", "description": "Stable client version identifier." },
+        "reportSyncId": { "type": "string", "description": "Parent report syncId." },
+        "versi": { "type": "integer", "description": "Version number starting at 1." },
+        "konten": { "type": "string", "description": "Snapshot report content." },
+        "sitasi": { "type": "string", "description": "Pipe-delimited citations." },
+        "promptDigunakan": { "type": "string", "description": "Optional prompt text used for generation." },
+        "catatanRevisi": { "type": "string", "description": "Optional revision note." },
+        "createdAtLocal": { "type": "string", "description": "Display timestamp string from device." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "syncId",
+        "reportSyncId",
+        "versi",
+        "konten",
+        "sitasi",
+        "createdAtLocal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReportPrompt": {
+      "title": "Report Prompt",
+      "description": "Custom firm-specific AI prompt template.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "syncId": { "type": "string", "description": "Stable client prompt identifier." },
+        "reportTypeId": { "type": "string", "description": "Catalog ID of target report type." },
+        "nama": { "type": "string", "description": "Prompt label." },
+        "firma": { "type": "string", "description": "Optional firm name." },
+        "promptTeks": { "type": "string", "description": "Prompt instruction text." },
+        "catatan": { "type": "string", "description": "Optional internal notes." },
+        "defaultPrompt": { "type": "boolean", "description": "Whether this prompt is default for its report type." },
+        "createdAtLocal": { "type": "string", "description": "Display timestamp string from device." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "syncId",
+        "reportTypeId",
+        "nama",
+        "promptTeks",
+        "defaultPrompt",
+        "createdAtLocal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Court hearing or legal deadline reminder.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "syncId": { "type": "string", "description": "Stable client reminder identifier." },
+        "judul": { "type": "string", "description": "Reminder title." },
+        "deskripsi": { "type": "string", "description": "Optional reminder details." },
+        "tanggal": { "type": "string", "description": "ISO date string (yyyy-MM-dd)." },
+        "waktu": { "type": "string", "description": "Time label (HH:mm)." },
+        "triggerAtMillis": { "type": "integer", "description": "Scheduled epoch timestamp in milliseconds." },
+        "notificationId": { "type": "integer", "description": "Device notification ID." },
+        "aktif": { "type": "boolean", "description": "Whether the reminder alarm is enabled." },
+        "createdAtLocal": { "type": "string", "description": "Display timestamp string from device." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "syncId",
+        "judul",
+        "tanggal",
+        "waktu",
+        "triggerAtMillis",
+        "notificationId",
+        "aktif",
+        "createdAtLocal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FavoriteTemplate": {
+      "title": "Favorite Template",
+      "description": "Bookmarked offline legal document template.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "templateId": { "type": "string", "description": "Catalog template ID." },
+        "addedAtLocal": { "type": "string", "description": "Display timestamp string when favorited." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "templateId", "addedAtLocal", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile and firm settings."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/LegalReport" },
+      "description": "User-owned saved legal reports."
+    },
+    "/users/{userId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/ReportVersion" },
+      "description": "User-owned report version history entries."
+    },
+    "/users/{userId}/prompts/{promptId}": {
+      "schema": { "$ref": "#/entities/ReportPrompt" },
+      "description": "User-owned custom AI prompts."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "User-owned court hearing reminders."
+    },
+    "/users/{userId}/favorite_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/FavoriteTemplate" },
+      "description": "User-owned favorite document templates."
+    }
+  }
+}

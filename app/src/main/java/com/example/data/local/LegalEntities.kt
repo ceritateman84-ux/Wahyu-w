@@ -3,10 +3,14 @@ package com.example.data.local
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.util.UUID
+
+fun newSyncId(): String = UUID.randomUUID().toString()
 
 @Entity(tableName = "legal_reports")
 data class LegalReportEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "sync_id") val syncId: String = newSyncId(),
     @ColumnInfo(name = "report_type_id") val reportTypeId: String,
     val judul: String,
     val praktisi: String,
@@ -26,6 +30,8 @@ data class LegalReportEntity(
 @Entity(tableName = "report_versions")
 data class ReportVersionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "sync_id") val syncId: String = newSyncId(),
+    @ColumnInfo(name = "report_sync_id") val reportSyncId: String = "",
     @ColumnInfo(name = "report_id") val reportId: Long,
     val versi: Int,
     val konten: String,
@@ -41,6 +47,7 @@ data class ReportVersionEntity(
 @Entity(tableName = "report_prompts")
 data class ReportPromptEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "sync_id") val syncId: String = newSyncId(),
     @ColumnInfo(name = "report_type_id") val reportTypeId: String,
     val nama: String,
     val firma: String? = null,
@@ -53,6 +60,7 @@ data class ReportPromptEntity(
 @Entity(tableName = "reminders")
 data class ReminderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "sync_id") val syncId: String = newSyncId(),
     val judul: String,
     val deskripsi: String? = null,
     val tanggal: String,
