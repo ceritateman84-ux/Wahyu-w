@@ -63,6 +63,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.UserPrefs
 import com.example.data.remote.CloudSyncRepository
 import com.example.firebase.configureAppCheck
+import com.example.firebase.isFirebaseInitialized
 import com.example.notifications.NotificationHelper
 import com.example.ui.CloudSyncState
 import com.example.ui.LegalViewModel
@@ -121,6 +122,41 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppContent(application: Application) {
     val context = LocalContext.current
+    val isFirebaseReady = remember(context) { isFirebaseInitialized(context) }
+
+    if (!isFirebaseReady) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.widthIn(max = 480.dp)
+            ) {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Konfigurasi Firebase Belum Terpasang",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
+                    Text(
+                        text = "File app/google-services.json tidak ditemukan di APK ini, sehingga login Google, Cloud Sync, dan AI belum dapat dijalankan. Pastikan app/google-services.json ikut disertakan lalu build ulang APK terbaru.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 

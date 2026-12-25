@@ -45,7 +45,9 @@ data class GeneratedReport(
     val promptDigunakan: String
 )
 
-class LegalAiService {
+class LegalAiService(
+    private val context: android.content.Context? = null
+) {
     private val reportSchema = Schema.obj(
         properties = mapOf(
             "konten" to Schema.string(
@@ -65,6 +67,36 @@ class LegalAiService {
                 "Jangan menambahkan markdown triple backticks. Berikan dasar hukum Indonesia yang benar-benar relevan (seperti KUHPerdata, HIR/RBg, UU PT, UU JN, UUPA, UU PDP, UU 1/2023 KUHP, atau yurisprudensi MA/MK). " +
                 "Sertakan catatan singkat di bagian akhir konten bahwa analisis wajib diverifikasi oleh praktisi hukum berlisensi."
         )
+    }
+
+    private fun ensureFirebaseReady() {
+        val ctx = context ?: return
+        val apps = runCatching { com.google.firebase.FirebaseApp.getApps(ctx) }.getOrDefault(emptyList())
+        if (apps.isEmpty()) {
+            val init = runCatching { com.google.firebase.FirebaseApp.initializeApp(ctx) }.getOrNull()
+            if (init == null && runCatching { com.google.firebase.FirebaseApp.getApps(ctx).isEmpty() }.getOrDefault(true)) {
+                throw IllegalStateException(
+                    "Layanan AI belum aktif di APK ini karena file app/google-services.json tidak ikut ter-build. " +
+                        "Silakan build ulang APK dengan app/google-services.json yang valid (via GitHub Actions terbaru atau AI Studio)."
+                )
+            }
+        }
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+        val stripped = if (trimmed.startsWith("```")) {
+            trimmed
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+        } else {
+            trimmed
+        }
+        val start = stripped.indexOf('{')
+        val end = stripped.lastIndexOf('}')
+        return if (start in 0 until end) stripped.substring(start, end + 1) else stripped
     }
 
     private fun createStructuredModel(modelName: String, level: ThinkingLevel): GenerativeModel =
@@ -168,6 +200,7 @@ class LegalAiService {
         customPromptText: String?,
         revisionNote: String? = null
     ): GeneratedReport {
+        ensureFirebaseReady()
         val prompt = buildPrompt(type, values, praktisi, firmName, customPromptText, revisionNote)
         val rawJson = runWithFallback { model ->
             val buffer = StringBuilder()
@@ -179,7 +212,7 @@ class LegalAiService {
         if (rawJson.isBlank()) {
             throw IllegalStateException("Model mengembalikan respons kosong.")
         }
-        val json = JSONObject(rawJson)
+        val json = JSONObject(extractJsonObject(rawJson))
         val konten = json.optString("konten").trim()
         if (konten.isBlank()) {
             throw IllegalStateException("Isi laporan dari model kosong.")

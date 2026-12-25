@@ -45,6 +45,23 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Push app/google-services.json to this repo or add it as a GitHub Secret named GOOGLE_SERVICES_JSON so Firebase AI, Google Sign-In, and Cloud Sync work."
+            exit 1
+          fi
+          if ! grep -q "com.aistudio.legalassist.whyrkj" app/google-services.json; then
+            echo "::error::app/google-services.json does not contain package com.aistudio.legalassist.whyrkj."
+            exit 1
+          fi
+          echo "Firebase google-services.json verified."
+
       - name: Build Debug APK
         run: |
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -55,7 +72,7 @@ jobs:
           fi
 
       - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
+        run: ls -lh app/build/outputs/apk/debug/app-debug.apk && sha256sum app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

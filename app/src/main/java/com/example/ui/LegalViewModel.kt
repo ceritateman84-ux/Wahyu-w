@@ -102,7 +102,7 @@ class LegalViewModel(
     private val db = LegalDatabase.getInstance(app)
     private val repository = LegalRepository(db.legalDao())
     private val prefsRepo = UserPreferencesRepository(app)
-    private val aiService = LegalAiService()
+    private val aiService = LegalAiService(app)
 
     val userPrefs: StateFlow<UserPrefs> = prefsRepo.userPrefsFlow.stateIn(
         scope = viewModelScope,

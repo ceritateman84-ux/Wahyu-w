@@ -320,9 +320,16 @@ fun BatchProgressScreen(
                         )
                     }
                 } else {
+                    val allFailed = doneCount == 0 && failedCount > 0
+                    val bannerBg = if (allFailed) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.tertiaryContainer
+                    val bannerTint = if (allFailed) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.tertiary
+                    val bannerTextColor = if (allFailed) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onTertiaryContainer
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        color = bannerBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -331,14 +338,14 @@ fun BatchProgressScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                Icons.Default.CheckCircle,
+                                imageVector = if (allFailed) Icons.Default.Error else Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary
+                                tint = bannerTint
                             )
                             Text(
                                 text = "Selesai: $doneCount berhasil, $failedCount gagal.",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                color = bannerTextColor
                             )
                         }
                     }
